@@ -59,7 +59,10 @@ function App() {
       const granted = await OneSignal.Notifications.requestPermission(true);
 
       if (granted) {
-        setNotificationStatus(NOTIFICATION_STATUS.GRANTED);
+        // Add a small delay to prevent UI race conditions with native dialogs
+        setTimeout(() => {
+          setNotificationStatus(NOTIFICATION_STATUS.GRANTED);
+        }, 500);
       } else {
         // DENIED: Set status to DENIED, the conditional render handles the alert
         setNotificationStatus(NOTIFICATION_STATUS.DENIED);

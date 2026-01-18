@@ -90,13 +90,13 @@ export default function EditProfile({ navigation }) {
         try {
           const serverSnap = await getDocFromServer(userDocRef);
           if (serverSnap.exists()) {
-             userData = serverSnap.data();
+            userData = serverSnap.data();
           }
         } catch (serverError) {
-           console.warn('Server fetch failed, trying default get', serverError);
-           // 3. Final Fallback (Default SDK behavior)
-           const finalSnap = await getDoc(userDocRef);
-           if (finalSnap.exists()) userData = finalSnap.data();
+          console.warn('Server fetch failed, trying default get', serverError);
+          // 3. Final Fallback (Default SDK behavior)
+          const finalSnap = await getDoc(userDocRef);
+          if (finalSnap.exists()) userData = finalSnap.data();
         }
       }
 
@@ -122,14 +122,14 @@ export default function EditProfile({ navigation }) {
     try {
       const session = await getUserSession();
       setLoading(true);
-      
+
       // Upload logic preserved
       const result = await uploadImageToSupabase(session.phone, session.role || 'User');
-      
+
       if (result?.publicUrl) {
         // Optimistic Update
         setFormState(prev => ({ ...prev, image: result.publicUrl }));
-        
+
         const db = getFirestore();
         const userDocRef = doc(db, 'UsersData', session.phone);
         await updateDoc(userDocRef, { Image: result.publicUrl });
@@ -179,7 +179,7 @@ export default function EditProfile({ navigation }) {
   const closeModal = () => {
     setModalData(prev => ({ ...prev, visible: false }));
     if (modalData.type === 'success') {
-       navigation.goBack();
+      navigation.goBack();
     }
   };
 
@@ -194,20 +194,20 @@ export default function EditProfile({ navigation }) {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
-      <KeyboardAvoidingView 
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
+
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
       >
-        <ScrollView 
-          contentContainerStyle={styles.scrollContent} 
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          
+
           {/* Profile Image Section */}
           <View style={styles.profileHeader}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={[styles.avatarContainer, { borderColor: colors.border }]}
               onPress={handleImageUpload}
               disabled={loading}
@@ -215,16 +215,16 @@ export default function EditProfile({ navigation }) {
               {loading ? (
                 <ActivityIndicator color={colors.primary} />
               ) : (
-                <Image 
-                  source={formState.image ? { uri: formState.image } : require('../Resource/profile_fill.png')} 
-                  style={styles.avatar} 
+                <Image
+                  source={formState.image ? { uri: formState.image } : require('../Resource/profile_fill.png')}
+                  style={styles.avatar}
                 />
               )}
               <View style={[styles.editBadge, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-                 <Image 
-                    source={require('../Resource/edit.png')} 
-                    style={[styles.editIcon, { tintColor: colors.primary }]} 
-                 />
+                <Image
+                  source={require('../Resource/edit.png')}
+                  style={[styles.editIcon, { tintColor: colors.primary }]}
+                />
               </View>
             </TouchableOpacity>
             <Text style={[styles.hintText, { color: colors.subText }]}>
@@ -234,14 +234,14 @@ export default function EditProfile({ navigation }) {
 
           {/* Form Fields */}
           <View style={[styles.formContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-            
+
             <View style={styles.inputGroup}>
               <Text style={[styles.label, { color: colors.text }]}>Full Name</Text>
               <TextInput
-                style={[styles.input, { 
-                  backgroundColor: colors.inputBg, 
-                  borderColor: colors.border, 
-                  color: colors.text 
+                style={[styles.input, {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.border,
+                  color: colors.text
                 }]}
                 value={formState.name}
                 onChangeText={(t) => setFormState(prev => ({ ...prev, name: t }))}
@@ -253,10 +253,10 @@ export default function EditProfile({ navigation }) {
             <View style={styles.inputGroup}>
               <Text style={[styles.label, { color: colors.text }]}>Phone Number</Text>
               <TextInput
-                style={[styles.input, { 
-                  backgroundColor: colors.disabled, 
-                  borderColor: colors.border, 
-                  color: colors.subText 
+                style={[styles.input, {
+                  backgroundColor: colors.disabled,
+                  borderColor: colors.border,
+                  color: colors.subText
                 }]}
                 value={formState.phone}
                 editable={false}
@@ -266,9 +266,9 @@ export default function EditProfile({ navigation }) {
             <View style={styles.inputGroup}>
               <Text style={[styles.label, { color: colors.text }]}>Address</Text>
               <TextInput
-                style={[styles.input, { 
-                  backgroundColor: colors.inputBg, 
-                  borderColor: colors.border, 
+                style={[styles.input, {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.border,
                   color: colors.text,
                   minHeight: 100,
                   paddingTop: 12
@@ -284,15 +284,15 @@ export default function EditProfile({ navigation }) {
 
           </View>
 
-          <TouchableOpacity 
+          <TouchableOpacity
             style={[styles.primaryButton, { backgroundColor: colors.primary }]}
             onPress={handleProfileUpdate}
             disabled={loading}
           >
             {loading ? (
-               <ActivityIndicator color="#fff" />
+              <ActivityIndicator color="#fff" />
             ) : (
-               <Text style={styles.primaryButtonText}>Save Changes</Text>
+              <Text style={styles.primaryButtonText}>Save Changes</Text>
             )}
           </TouchableOpacity>
 
@@ -300,10 +300,10 @@ export default function EditProfile({ navigation }) {
       </KeyboardAvoidingView>
 
       {/* Custom Alert Modal */}
-      <Modal 
-        visible={modalData.visible} 
-        transparent 
-        animationType="fade" 
+      <Modal
+        visible={modalData.visible}
+        transparent
+        animationType="fade"
         onRequestClose={closeModal}
       >
         <View style={styles.modalOverlay}>
@@ -314,7 +314,7 @@ export default function EditProfile({ navigation }) {
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
               {modalData.message}
             </Text>
-            
+
             <TouchableOpacity
               style={[styles.modalButton, { backgroundColor: modalData.type === 'error' ? colors.danger : colors.primary }]}
               onPress={closeModal}
@@ -333,7 +333,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   center: { justifyContent: 'center', alignItems: 'center' },
   scrollContent: { padding: 20 },
-  
+
   // Profile Header
   profileHeader: { alignItems: 'center', marginBottom: 30 },
   avatarContainer: {

@@ -118,7 +118,7 @@ export default function TailorsScreen() {
   const [visibleCount, setVisibleCount] = useState(5);
   const [showTailorModal, setShowTailorModal] = useState(false);
   const [showOrderModal, setShowOrderModal] = useState(false);
-  
+
   // --- Selection State ---
   const [selectedTailor, setSelectedTailor] = useState(null);
   const [selectedDesign, setSelectedDesign] = useState(null);
@@ -157,8 +157,8 @@ export default function TailorsScreen() {
     } else {
       const lower = searchText.toLowerCase();
       setFilteredTailors(
-        tailors.filter(t => 
-          t.Name?.toLowerCase().includes(lower) || 
+        tailors.filter(t =>
+          t.Name?.toLowerCase().includes(lower) ||
           normalizePhone(t.Phone)?.includes(lower) ||
           t.Address?.toLowerCase().includes(lower)
         )
@@ -176,8 +176,8 @@ export default function TailorsScreen() {
       if (phone) {
         await fetchTailorsAndMatchCustomer(phone);
       } else {
-          // Handle guest or no session if needed
-          setLoading(false);
+        // Handle guest or no session if needed
+        setLoading(false);
       }
     } catch (error) {
       console.error('Error loading session:', error);
@@ -190,7 +190,7 @@ export default function TailorsScreen() {
       const usersCollectionRef = collection(db, 'UsersData');
       // Fetch all potential tailors
       const querySnapshot = await fetchDocsSmart(usersCollectionRef);
-      
+
       const tailorsDocs = querySnapshot.docs.filter(doc => doc.data().Role === 'Tailor');
 
       let firstMatchingDesigns = [];
@@ -199,36 +199,36 @@ export default function TailorsScreen() {
       const tailorsWithMatch = await Promise.all(
         tailorsDocs.map(async (docSnap) => {
           const tailorData = { id: docSnap.id, ...docSnap.data() };
-          
+
           // Check sub-collection for connection
           const customersRef = collection(db, 'UsersData', tailorData.id, 'Customers');
           const customerQuery = query(customersRef, where('phone', '==', userPhone));
-          
+
           // Use smart fetch for sub-collection
           const customerSnapshot = await fetchDocsSmart(customerQuery);
           const hasCustomerMatch = !customerSnapshot.empty;
 
           if (hasCustomerMatch && !firstMatchingCustomer) {
-             const customerDoc = customerSnapshot.docs[0];
-             const rootUserSnap = await fetchDocSmart(doc(db, 'UsersData', userPhone));
-             
-             firstMatchingCustomer = {
-               id: customerDoc.id,
-               ...customerDoc.data(),
-               ...(rootUserSnap.exists() ? rootUserSnap.data() : {}),
-             };
-             
-             // Fetch designs for the first connected tailor
-             const designsRef = collection(db, 'UsersData', tailorData.id, 'Customers', customerDoc.id, 'Designs');
-             const designSnap = await fetchDocsSmart(designsRef);
-             firstMatchingDesigns = designSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            const customerDoc = customerSnapshot.docs[0];
+            const rootUserSnap = await fetchDocSmart(doc(db, 'UsersData', userPhone));
+
+            firstMatchingCustomer = {
+              id: customerDoc.id,
+              ...customerDoc.data(),
+              ...(rootUserSnap.exists() ? rootUserSnap.data() : {}),
+            };
+
+            // Fetch designs for the first connected tailor
+            const designsRef = collection(db, 'UsersData', tailorData.id, 'Customers', customerDoc.id, 'Designs');
+            const designSnap = await fetchDocsSmart(designsRef);
+            firstMatchingDesigns = designSnap.docs.map(d => ({ id: d.id, ...d.data() }));
           }
 
           return { ...tailorData, hasCustomerMatch };
         })
       );
 
-      const sortedTailors = tailorsWithMatch.sort((a, b) => 
+      const sortedTailors = tailorsWithMatch.sort((a, b) =>
         (b.hasCustomerMatch ? 1 : 0) - (a.hasCustomerMatch ? 1 : 0)
       );
 
@@ -236,7 +236,7 @@ export default function TailorsScreen() {
       setFilteredTailors(sortedTailors);
       if (firstMatchingDesigns.length > 0) setDesigns(firstMatchingDesigns);
       if (firstMatchingCustomer) setCustomer(firstMatchingCustomer);
-      
+
     } catch (error) {
       console.error('Error matching tailors:', error);
       Alert.alert('Network Error', 'Could not load tailors. Please check your connection.');
@@ -257,7 +257,7 @@ export default function TailorsScreen() {
       const costSnap = await fetchDocsSmart(costRef);
       const costs = costSnap.docs.map(d => ({ id: d.id, ...d.data() }));
       setCostList(costs);
-      
+
       if (costs.length > 0 && !orderTypeBottom) {
         setOrderTypeBottom(costs[0].type);
       }
@@ -326,7 +326,7 @@ export default function TailorsScreen() {
     if (!validateOrder()) return;
 
     const uniqueID = generateUniqueId();
-    
+
     const orderData = {
       id: customer?.id,
       name: customer?.Name,
@@ -381,14 +381,14 @@ export default function TailorsScreen() {
       <View style={styles.cardContent}>
         <Image source={item.Image ? { uri: item.Image } : require('../Resource/profile.png')} style={styles.avatar} />
         <View style={styles.cardInfo}>
-           <View style={styles.rowBetween}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>{item.Name} {item.hasCustomerMatch && '🤝'}</Text>
-              <View style={styles.ratingBadge}>
-                <Text style={{fontSize: 10, color: '#333'}}>⭐ {(item?.avgRate ?? 0).toFixed(1)}</Text>
-              </View>
-           </View>
-           <Text style={[styles.cardSub, { color: colors.subText }]}>{normalizePhone(item.Phone)}</Text>
-           <Text numberOfLines={1} style={[styles.cardSub, { color: colors.subText, marginTop: 4 }]}>{item.Address}</Text>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>{item.Name} {item.hasCustomerMatch && '🤝'}</Text>
+            <View style={styles.ratingBadge}>
+              <Text style={{ fontSize: 10, color: '#333' }}>⭐ {(item?.avgRate ?? 0).toFixed(1)}</Text>
+            </View>
+          </View>
+          <Text style={[styles.cardSub, { color: colors.subText }]}>{normalizePhone(item.Phone)}</Text>
+          <Text numberOfLines={1} style={[styles.cardSub, { color: colors.subText, marginTop: 4 }]}>{item.Address}</Text>
         </View>
       </View>
     </TouchableOpacity>
@@ -397,7 +397,7 @@ export default function TailorsScreen() {
   if (loading && tailors.length === 0) {
     return (
       <SafeAreaView style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center' }]}>
-         <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator size="large" color={colors.primary} />
       </SafeAreaView>
     );
   }
@@ -405,7 +405,7 @@ export default function TailorsScreen() {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
+
       {/* Search Bar */}
       <View style={[styles.searchContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Image source={require('../Resource/search.png')} style={[styles.searchIcon, { tintColor: colors.subText }]} />
@@ -437,15 +437,15 @@ export default function TailorsScreen() {
       <Modal visible={showTailorModal} transparent animationType="fade" onRequestClose={() => setShowTailorModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            
+
             {/* Header */}
             <View style={styles.modalHeader}>
-               <Text style={[styles.modalTitle, { color: colors.text }]}>Tailor Profile</Text>
-               <TouchableOpacity onPress={() => setShowTailorModal(false)} style={styles.closeBtn}>
-                 <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
-               </TouchableOpacity>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Tailor Profile</Text>
+              <TouchableOpacity onPress={() => setShowTailorModal(false)} style={styles.closeBtn}>
+                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+              </TouchableOpacity>
             </View>
-            
+
             <ScrollView showsVerticalScrollIndicator={false}>
               {selectedTailor && (
                 <>
@@ -459,33 +459,33 @@ export default function TailorsScreen() {
 
                   {/* Fabrics Section */}
                   <View style={styles.sectionContainer}>
-                     <Text style={[styles.sectionTitle, { color: colors.text }]}>Available Fabrics {selectedFabric && '(Selected)'}</Text>
-                     {fabrics.length > 0 ? (
-                       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                         {fabrics.map((fab, idx) => (
-                           <TouchableOpacity 
-                              key={idx} 
-                              onPress={() => setSelectedFabric(selectedFabric?.id === fab.id ? null : fab)}
-                              style={[styles.fabricCard, { backgroundColor: colors.card, borderColor: selectedFabric?.id === fab.id ? colors.primary : 'transparent', borderWidth: 2 }]}
-                           >
-                              <Image source={fab.images?.[0] ? { uri: fab.images[0] } : require('../Resource/edit.png')} style={styles.fabricImg} />
-                              <View style={styles.fabricDetails}>
-                                <Text numberOfLines={1} style={[styles.fabricName, { color: colors.text }]}>{fab.brand} - {fab.color}</Text>
-                                <Text style={[styles.fabricPrice, { color: colors.primary }]}>Rs. {fab.pricePerMeter}/m</Text>
-                              </View>
-                              {selectedFabric?.id === fab.id && 
-                                <View style={[styles.checkBadge, { backgroundColor: colors.primary }]}><Text style={{color:'white'}}>✓</Text></View>
-                              }
-                           </TouchableOpacity>
-                         ))}
-                       </ScrollView>
-                     ) : (
-                       <Text style={{ color: colors.subText, fontStyle: 'italic' }}>No fabrics listed.</Text>
-                     )}
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Available Fabrics {selectedFabric && '(Selected)'}</Text>
+                    {fabrics.length > 0 ? (
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                        {fabrics.map((fab, idx) => (
+                          <TouchableOpacity
+                            key={idx}
+                            onPress={() => setSelectedFabric(selectedFabric?.id === fab.id ? null : fab)}
+                            style={[styles.fabricCard, { backgroundColor: colors.card, borderColor: selectedFabric?.id === fab.id ? colors.primary : 'transparent', borderWidth: 2 }]}
+                          >
+                            <Image source={fab.images?.[0] ? { uri: fab.images[0] } : require('../Resource/edit.png')} style={styles.fabricImg} />
+                            <View style={styles.fabricDetails}>
+                              <Text numberOfLines={1} style={[styles.fabricName, { color: colors.text }]}>{fab.brand} - {fab.color}</Text>
+                              <Text style={[styles.fabricPrice, { color: colors.primary }]}>Rs. {fab.pricePerMeter}/m</Text>
+                            </View>
+                            {selectedFabric?.id === fab.id &&
+                              <View style={[styles.checkBadge, { backgroundColor: colors.primary }]}><Text style={{ color: 'white' }}>✓</Text></View>
+                            }
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    ) : (
+                      <Text style={{ color: colors.subText, fontStyle: 'italic' }}>No fabrics listed.</Text>
+                    )}
                   </View>
 
                   {/* Designs Accordion */}
-                  <TouchableOpacity 
+                  <TouchableOpacity
                     style={[styles.accordion, { backgroundColor: colors.highlightCard }]}
                     disabled={!selectedTailor.hasCustomerMatch}
                     onPress={() => setShowDesignList(!showDesignList)}
@@ -493,56 +493,56 @@ export default function TailorsScreen() {
                     <Text style={[styles.accordionTitle, { color: colors.text }]}>My Designs</Text>
                     <Text style={{ color: colors.primary, fontSize: 18 }}>{showDesignList ? '−' : '+'}</Text>
                   </TouchableOpacity>
-                  
+
                   {showDesignList && (
                     <View style={styles.accordionContent}>
-                       {designs.map(d => (
-                         <TouchableOpacity 
-                            key={d.id} 
-                            style={[styles.designRow, { backgroundColor: colors.card }]} 
-                            onPress={() => openOrderModal(d)}
-                         >
-                            <Text style={{ color: colors.text, fontWeight: '500' }}>{d.id}</Text>
-                            <Text style={{ color: colors.primary }}>Place Order ›</Text>
-                         </TouchableOpacity>
-                       ))}
-                       {designs.length === 0 && <Text style={{color:colors.subText}}>No designs found.</Text>}
+                      {designs.map(d => (
+                        <TouchableOpacity
+                          key={d.id}
+                          style={[styles.designRow, { backgroundColor: colors.card }]}
+                          onPress={() => openOrderModal(d)}
+                        >
+                          <Text style={{ color: colors.text, fontWeight: '500' }}>{d.id}</Text>
+                          <Text style={{ color: colors.primary }}>Place Order ›</Text>
+                        </TouchableOpacity>
+                      ))}
+                      {designs.length === 0 && <Text style={{ color: colors.subText }}>No designs found.</Text>}
                     </View>
                   )}
 
                   {/* Cost List Accordion */}
-                  <TouchableOpacity 
+                  <TouchableOpacity
                     style={[styles.accordion, { backgroundColor: colors.highlightCard, marginTop: 10 }]}
                     disabled={!selectedTailor.hasCustomerMatch}
                     onPress={() => setShowCostList(!showCostList)}
                   >
-                     <Text style={[styles.accordionTitle, { color: colors.text }]}>Pricing List</Text>
-                     <Text style={{ color: colors.primary, fontSize: 18 }}>{showCostList ? '−' : '+'}</Text>
+                    <Text style={[styles.accordionTitle, { color: colors.text }]}>Pricing List</Text>
+                    <Text style={{ color: colors.primary, fontSize: 18 }}>{showCostList ? '−' : '+'}</Text>
                   </TouchableOpacity>
 
                   {showCostList && (
                     <View style={styles.accordionContent}>
                       {costList.map((c, i) => (
                         <View key={i} style={styles.costRow}>
-                          <Text style={{color: colors.text}}>{c.type}</Text>
-                          <Text style={{color: colors.primary, fontWeight:'bold'}}>Rs {c.amount}</Text>
+                          <Text style={{ color: colors.text }}>{c.type}</Text>
+                          <Text style={{ color: colors.primary, fontWeight: 'bold' }}>Rs {c.amount}</Text>
                         </View>
                       ))}
                     </View>
                   )}
 
-                  {!selectedTailor.hasCustomerMatch && 
-                     <Text style={[styles.warningText, { color: colors.danger }]}>⚠ Connect with this tailor to view designs and order.</Text>
+                  {!selectedTailor.hasCustomerMatch &&
+                    <Text style={[styles.warningText, { color: colors.danger }]}>⚠ Connect with this tailor to view designs and order.</Text>
                   }
 
                   {selectedTailor.hasCustomerMatch && (
-                     <TouchableOpacity 
-                       style={[styles.whatsappBtn, { backgroundColor: colors.success }]}
-                       onPress={() => handleWhatsApp(selectedTailor.Phone)}
-                     >
-                        <AppIcons name="no" style={{width:20, height:20, tintColor: 'white', marginRight: 8}} />
-                        <Text style={{color:'white', fontWeight:'bold'}}>WhatsApp Message</Text>
-                     </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.whatsappBtn, { backgroundColor: colors.success }]}
+                      onPress={() => handleWhatsApp(selectedTailor.Phone)}
+                    >
+                      <AppIcons name="no" style={{ width: 20, height: 20, tintColor: 'white', marginRight: 8 }} />
+                      <Text style={{ color: 'white', fontWeight: 'bold' }}>WhatsApp Message</Text>
+                    </TouchableOpacity>
                   )}
                 </>
               )}
@@ -553,150 +553,150 @@ export default function TailorsScreen() {
 
       {/* --- MODAL 2: ORDER FORM --- */}
       <Modal visible={showOrderModal} transparent animationType="slide" onRequestClose={() => setShowOrderModal(false)}>
-         <View style={styles.fullScreenModal}>
-            <View style={[styles.fullScreenContent, { backgroundColor: colors.modalBg }]}>
-               <View style={styles.modalHeader}>
-                  <Text style={[styles.modalTitle, { color: colors.text }]}>Place Order</Text>
-                  <TouchableOpacity onPress={() => setShowOrderModal(false)}>
-                     <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
-                  </TouchableOpacity>
-               </View>
-               
-               <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
-                  {/* Toggle View */}
-                  <View style={styles.toggleRow}>
-                     <TouchableOpacity onPress={() => setShowMeasurements(true)} style={[styles.toggleBtn, { backgroundColor: showMeasurements ? colors.primary : colors.toggleInactive }]}>
-                        <Text style={{ color: showMeasurements ? colors.toggleActiveText : colors.text, fontWeight: 'bold' }}>Measurements</Text>
-                     </TouchableOpacity>
-                     <TouchableOpacity onPress={() => setShowMeasurements(false)} style={[styles.toggleBtn, { backgroundColor: !showMeasurements ? colors.primary : colors.toggleInactive }]}>
-                        <Text style={{ color: !showMeasurements ? colors.toggleActiveText : colors.text, fontWeight: 'bold' }}>Features</Text>
-                     </TouchableOpacity>
-                  </View>
-
-                  {/* Measurements Grid */}
-                  {showMeasurements ? (
-                    <View style={styles.grid}>
-                       {selectedDesign?.measurements?.map((m, i) => (
-                          <View key={i} style={[styles.measureCard, { backgroundColor: colors.measurementBoxBg }]}>
-                             <View style={styles.measureIconRow}>
-                                {m.iconName && <AppIcons name={m.iconName} style={[styles.measureIcon, { tintColor: colors.subText }]} />}
-                                <Text style={[styles.measureLabel, { color: colors.subText, marginLeft: m.iconName ? 4 : 0 }]}>{m.fieldName}</Text>
-                             </View>
-                             <View style={styles.measureValBox}>
-                                <Text style={[styles.measureBig, { color: colors.text }]}>{m.x || 0}</Text>
-                                {(m.y && m.z && m.y !== '0') && (
-                                   <View style={styles.fraction}>
-                                      <Text style={{ color: colors.text, fontSize: 10 }}>{m.y}</Text>
-                                      <View style={{ height:1, backgroundColor: colors.text, width:12 }}/>
-                                      <Text style={{ color: colors.text, fontSize: 10 }}>{m.z}</Text>
-                                   </View>
-                                )}
-                             </View>
-                          </View>
-                       ))}
-                    </View>
-                  ) : (
-                    <View>
-                       {selectedDesign?.garmentFeatures?.map((feat, fIdx) => (
-                          <View key={fIdx} style={[styles.featCard, { backgroundColor: colors.measurementBoxBg }]}>
-                             <Text style={[styles.featTitle, { color: colors.text }]}>{feat.section}</Text>
-                             {feat.options.map((opt, oIdx) => {
-                                const isSelected = updatedGarmentFeatures[fIdx]?.option?.name === opt.name;
-                                return (
-                                   <TouchableOpacity 
-                                      key={oIdx} 
-                                      style={[styles.optRow, isSelected && { backgroundColor: colors.highlightCard, borderRadius: 8 }]} 
-                                      onPress={() => handleSelectGarmentOption(fIdx, opt)}
-                                   >
-                                      <Text style={{ flex: 1, color: colors.text }}>{opt.name}</Text>
-                                      <View style={[styles.radio, { borderColor: isSelected ? colors.primary : colors.subText }]}>
-                                         {isSelected && <View style={{ width:10, height:10, borderRadius:5, backgroundColor:colors.primary }} />}
-                                      </View>
-                                   </TouchableOpacity>
-                                );
-                             })}
-                          </View>
-                       ))}
-                    </View>
-                  )}
-
-                  {/* Order Details Input */}
-                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 20 }]}>Fabric Details</Text>
-                  {selectedFabric ? (
-                     <View style={[styles.selectedFabricPreview, { backgroundColor: colors.highlightCard }]}>
-                        <Image source={selectedFabric.images?.[0] ? { uri: selectedFabric.images[0] } : require('../Resource/edit.png')} style={{ width:40, height:40, borderRadius:8, marginRight:10 }} />
-                        <View>
-                           <Text style={{ color: colors.primary, fontWeight: 'bold' }}>Fabric Selected</Text>
-                           <Text style={{ color: colors.text }}>{selectedFabric.brand} ({selectedFabric.color})</Text>
-                        </View>
-                        <TouchableOpacity onPress={() => setSelectedFabric(null)} style={{ marginLeft: 'auto' }}>
-                           <Text style={{ color: colors.danger }}>Remove</Text>
-                        </TouchableOpacity>
-                     </View>
-                  ) : (
-                     <>
-                     <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Cloth Type</Text>
-                       <TextInput 
-                          style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]} 
-                          placeholder="Cloth Type (e.g., Cotton)" 
-                          placeholderTextColor={colors.placeholder}
-                          value={clothType} onChangeText={setClothType} 
-                       />
-                       <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Color</Text>
-                       <TextInput 
-                          style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]} 
-                          placeholder="Cloth Color (e.g., Blue)" 
-                          placeholderTextColor={colors.placeholder}
-                          value={clothColor} onChangeText={setClothColor} 
-                       />
-                     </>
-                  )}
-
-                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Notes</Text>
-                  <TextInput 
-                     style={[styles.input, { height: 80, backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border, textAlignVertical: 'top' }]} 
-                     multiline placeholder="Additional instructions..." 
-                     placeholderTextColor={colors.placeholder}
-                     value={step3Description} onChangeText={setStep3Description} 
-                  />
-                  
-                  {/* Priority & Cost Type */}
-                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Priority</Text>
-                  <View style={styles.rowBetween}>
-                     {['Normal', 'Urgent'].map(t => (
-                        <TouchableOpacity 
-                           key={t} 
-                           style={[styles.prioBtn, { backgroundColor: orderTypeTop===t ? colors.primary : colors.card, borderColor: colors.border }]} 
-                           onPress={() => setOrderTypeTop(t)}
-                        >
-                           <Text style={{ color: orderTypeTop===t ? '#fff' : colors.text, fontWeight:'600' }}>{t}</Text>
-                        </TouchableOpacity>
-                     ))}
-                  </View>
-                  
-                  {costList.length > 0 && (
-                    <>
-                        <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Cost Type</Text>
-                        <ScrollView horizontal style={{ marginTop: 10 }} showsHorizontalScrollIndicator={false}>
-                            {costList.map(c => (
-                                <TouchableOpacity 
-                                key={c.id} 
-                                style={[styles.costTag, { backgroundColor: orderTypeBottom===c.type ? colors.primary : colors.highlightCard }]} 
-                                onPress={() => setOrderTypeBottom(c.type)}
-                                >
-                                <Text style={{ color: orderTypeBottom===c.type ? '#fff' : colors.text }}>{c.type}</Text>
-                                </TouchableOpacity>
-                            ))}
-                        </ScrollView>
-                    </>
-                  )}
-
-                  <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: colors.primary }]} onPress={handlePlaceOrder}>
-                     <Text style={styles.primaryBtnText}>Confirm Order</Text>
-                  </TouchableOpacity>
-               </ScrollView>
+        <View style={styles.fullScreenModal}>
+          <View style={[styles.fullScreenContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Place Order</Text>
+              <TouchableOpacity onPress={() => setShowOrderModal(false)}>
+                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+              </TouchableOpacity>
             </View>
-         </View>
+
+            <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+              {/* Toggle View */}
+              <View style={styles.toggleRow}>
+                <TouchableOpacity onPress={() => setShowMeasurements(true)} style={[styles.toggleBtn, { backgroundColor: showMeasurements ? colors.primary : colors.toggleInactive }]}>
+                  <Text style={{ color: showMeasurements ? colors.toggleActiveText : colors.text, fontWeight: 'bold' }}>Measurements</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setShowMeasurements(false)} style={[styles.toggleBtn, { backgroundColor: !showMeasurements ? colors.primary : colors.toggleInactive }]}>
+                  <Text style={{ color: !showMeasurements ? colors.toggleActiveText : colors.text, fontWeight: 'bold' }}>Features</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Measurements Grid */}
+              {showMeasurements ? (
+                <View style={styles.grid}>
+                  {selectedDesign?.measurements?.map((m, i) => (
+                    <View key={i} style={[styles.measureCard, { backgroundColor: colors.measurementBoxBg }]}>
+                      <View style={styles.measureIconRow}>
+                        {m.iconName && <AppIcons name={m.iconName} style={[styles.measureIcon, { tintColor: colors.subText }]} />}
+                        <Text style={[styles.measureLabel, { color: colors.subText, marginLeft: m.iconName ? 4 : 0 }]}>{m.fieldName}</Text>
+                      </View>
+                      <View style={styles.measureValBox}>
+                        <Text style={[styles.measureBig, { color: colors.text }]}>{m.x || 0}</Text>
+                        {(m.y && m.z && m.y !== '0') && (
+                          <View style={styles.fraction}>
+                            <Text style={{ color: colors.text, fontSize: 10 }}>{m.y}</Text>
+                            <View style={{ height: 1, backgroundColor: colors.text, width: 12 }} />
+                            <Text style={{ color: colors.text, fontSize: 10 }}>{m.z}</Text>
+                          </View>
+                        )}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <View>
+                  {selectedDesign?.garmentFeatures?.map((feat, fIdx) => (
+                    <View key={fIdx} style={[styles.featCard, { backgroundColor: colors.measurementBoxBg }]}>
+                      <Text style={[styles.featTitle, { color: colors.text }]}>{feat.section}</Text>
+                      {feat.options.map((opt, oIdx) => {
+                        const isSelected = updatedGarmentFeatures[fIdx]?.option?.name === opt.name;
+                        return (
+                          <TouchableOpacity
+                            key={oIdx}
+                            style={[styles.optRow, isSelected && { backgroundColor: colors.highlightCard, borderRadius: 8 }]}
+                            onPress={() => handleSelectGarmentOption(fIdx, opt)}
+                          >
+                            <Text style={{ flex: 1, color: colors.text }}>{opt.name}</Text>
+                            <View style={[styles.radio, { borderColor: isSelected ? colors.primary : colors.subText }]}>
+                              {isSelected && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary }} />}
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {/* Order Details Input */}
+              <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 20 }]}>Fabric Details</Text>
+              {selectedFabric ? (
+                <View style={[styles.selectedFabricPreview, { backgroundColor: colors.highlightCard }]}>
+                  <Image source={selectedFabric.images?.[0] ? { uri: selectedFabric.images[0] } : require('../Resource/edit.png')} style={{ width: 40, height: 40, borderRadius: 8, marginRight: 10 }} />
+                  <View>
+                    <Text style={{ color: colors.primary, fontWeight: 'bold' }}>Fabric Selected</Text>
+                    <Text style={{ color: colors.text }}>{selectedFabric.brand} ({selectedFabric.color})</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setSelectedFabric(null)} style={{ marginLeft: 'auto' }}>
+                    <Text style={{ color: colors.danger }}>Remove</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <>
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Cloth Type</Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
+                    placeholder="Cloth Type (e.g., Cotton)"
+                    placeholderTextColor={colors.placeholder}
+                    value={clothType} onChangeText={setClothType}
+                  />
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Color</Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
+                    placeholder="Cloth Color (e.g., Blue)"
+                    placeholderTextColor={colors.placeholder}
+                    value={clothColor} onChangeText={setClothColor}
+                  />
+                </>
+              )}
+
+              <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Notes</Text>
+              <TextInput
+                style={[styles.input, { height: 80, backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border, textAlignVertical: 'top' }]}
+                multiline placeholder="Additional instructions..."
+                placeholderTextColor={colors.placeholder}
+                value={step3Description} onChangeText={setStep3Description}
+              />
+
+              {/* Priority & Cost Type */}
+              <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Priority</Text>
+              <View style={styles.rowBetween}>
+                {['Normal', 'Urgent'].map(t => (
+                  <TouchableOpacity
+                    key={t}
+                    style={[styles.prioBtn, { backgroundColor: orderTypeTop === t ? colors.primary : colors.card, borderColor: colors.border }]}
+                    onPress={() => setOrderTypeTop(t)}
+                  >
+                    <Text style={{ color: orderTypeTop === t ? '#fff' : colors.text, fontWeight: '600' }}>{t}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {costList.length > 0 && (
+                <>
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Cost Type</Text>
+                  <ScrollView horizontal style={{ marginTop: 10 }} showsHorizontalScrollIndicator={false}>
+                    {costList.map(c => (
+                      <TouchableOpacity
+                        key={c.id}
+                        style={[styles.costTag, { backgroundColor: orderTypeBottom === c.type ? colors.primary : colors.highlightCard }]}
+                        onPress={() => setOrderTypeBottom(c.type)}
+                      >
+                        <Text style={{ color: orderTypeBottom === c.type ? '#fff' : colors.text }}>{c.type}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </>
+              )}
+
+              <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: colors.primary }]} onPress={handlePlaceOrder}>
+                <Text style={styles.primaryBtnText}>Confirm Order</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
       </Modal>
 
     </SafeAreaView>
@@ -709,9 +709,9 @@ const styles = StyleSheet.create({
   searchContainer: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, height: 48, marginBottom: 16 },
   searchIcon: { width: 20, height: 20, marginRight: 10 },
   searchInput: { flex: 1, fontSize: 16, height: 48 },
-  
+
   // Card
-  card: { borderRadius: 16, marginBottom: 16, padding: 12, shadowOpacity: 0.1, shadowRadius: 4, shadowOffset: { width:0, height:2 }, elevation: 3 },
+  card: { borderRadius: 16, marginBottom: 16, padding: 12, shadowOpacity: 0.1, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
   cardContent: { flexDirection: 'row' },
   avatar: { width: 60, height: 60, borderRadius: 30, marginRight: 12, backgroundColor: '#ddd' },
   cardInfo: { flex: 1, justifyContent: 'center' },
@@ -733,7 +733,7 @@ const styles = StyleSheet.create({
   largeAvatar: { width: 90, height: 90, borderRadius: 45, marginBottom: 8, borderWidth: 3 },
   profileName: { fontSize: 20, fontWeight: '700' },
   profileAddress: { fontSize: 14, textAlign: 'center' },
-  
+
   // Fabrics
   sectionContainer: { marginBottom: 20 },
   sectionTitle: { fontSize: 16, fontWeight: '700', marginBottom: 10 },
@@ -743,7 +743,7 @@ const styles = StyleSheet.create({
   fabricName: { fontSize: 12, fontWeight: '600' },
   fabricPrice: { fontSize: 11, fontWeight: '700', marginTop: 2 },
   checkBadge: { position: 'absolute', top: 5, right: 5, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  
+
   // Accordions
   accordion: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 12 },
   accordionTitle: { fontWeight: '600', fontSize: 15 },
@@ -758,7 +758,7 @@ const styles = StyleSheet.create({
   fullScreenContent: { height: '90%', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20 },
   toggleRow: { flexDirection: 'row', marginBottom: 20, borderRadius: 10, padding: 4, overflow: 'hidden', backgroundColor: 'transparent' },
   toggleBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 8, marginHorizontal: 2 },
-  
+
   // Grid
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   measureCard: { width: '48%', padding: 12, borderRadius: 12, marginBottom: 10, height: 80, justifyContent: 'space-between' },
@@ -768,14 +768,14 @@ const styles = StyleSheet.create({
   measureValBox: { flexDirection: 'row', alignItems: 'flex-end', alignSelf: 'flex-end' },
   measureBig: { fontSize: 24, fontWeight: '700', marginRight: 4 },
   fraction: { alignItems: 'center', justifyContent: 'center' },
-  
+
   // Form Elements
   input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15, marginBottom: 12 },
   prioBtn: { flex: 1, borderWidth: 1, borderRadius: 10, padding: 12, alignItems: 'center', marginHorizontal: 4 },
   costTag: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginRight: 8, marginBottom: 10 },
   primaryBtn: { marginTop: 20, borderRadius: 12, padding: 16, alignItems: 'center', elevation: 4 },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  
+
   // Features
   featCard: { padding: 12, borderRadius: 12, marginBottom: 10 },
   featTitle: { fontWeight: '700', marginBottom: 8 },

@@ -12,11 +12,18 @@ const uploadImageToSupabase = async (userId, role) => {
     if (result.didCancel || !result.assets?.length) return null;
 
     const asset = result.assets[0];
+    console.log("Image Picked:", asset.uri);
 
-    // 2. Read image file
-    const response = await fetch(asset.uri);
-    const arrayBuffer = await response.arrayBuffer();
-    const uint8Array = new Uint8Array(arrayBuffer);
+    // 2. Read image file as Blob (More reliable in RN for Supabase)
+    let fileBody;
+    try {
+      const response = await fetch(asset.uri);
+      fileBody = await response.blob();
+      console.log("File read successfully, size:", fileBody.size);
+    } catch (fetchErr) {
+      console.error("Error reading file with fetch:", fetchErr);
+      return null;
+    }
 
     // 3. Always use fixed file path
     const filePath = `${role}/${userId}/profile.jpg`;

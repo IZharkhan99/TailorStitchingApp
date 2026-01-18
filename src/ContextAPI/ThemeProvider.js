@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const ThemeContext = createContext();
 
 export const ThemeProvider = ({ children }) => {
-  const [theme, setTheme] = useState('dark'); // default light
+  const [theme, setTheme] = useState('light'); // default light
 
   useEffect(() => {
     // Load saved theme on mount
