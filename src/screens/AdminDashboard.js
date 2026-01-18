@@ -1,0 +1,733 @@
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  Modal,
+  TouchableOpacity,
+  FlatList,
+  Image,
+  Linking,
+  TextInput,
+  ActivityIndicator,
+  Dimensions,
+  StatusBar,
+  RefreshControl
+} from 'react-native';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { getApp } from '@react-native-firebase/app';
+import {
+  getFirestore,
+  collection,
+  updateDoc,
+  getDocs,
+  getDoc,
+  doc,
+  query,
+  getDocsFromCache,
+  getDocsFromServer,
+  enableNetwork,
+  disableNetwork
+} from '@react-native-firebase/firestore';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { getUserSession } from '../Components/getUserSession';
+import { useTheme } from '../ContextAPI/ThemeProvider';
+
+const { width } = Dimensions.get('window');
+
+export default function AdminDashboard() {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+  const navigation = useNavigation();
+
+  // --- THEME & STYLING (Derived from Reference) ---
+  const colors = {
+    background: isDark ? '#121212' : '#F2F6F9',
+    card: isDark ? '#1E1E1E' : '#FFFFFF',
+    text: isDark ? '#FFFFFF' : '#1A1A1A',
+    subText: isDark ? '#A1A1A1' : '#6E7A8A',
+    highlightCard: isDark ? '#252525' : '#E8F4FF',
+    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
+    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
+    placeholder: isDark ? '#666666' : '#9CA3AF',
+    border: isDark ? '#333333' : '#E5E7EB',
+    divider: isDark ? '#333333' : '#F0F0F0',
+    primary: '#007AFF', // Professional Blue
+    danger: '#FF3B30',
+    success: '#34C759',
+    warning: '#FF9500',
+    shadow: isDark ? '#000000' : '#8898AA',
+  };
+
+  // --- STATE MANAGEMENT ---
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [modalTitle, setModalTitle] = useState('');
+  const [modalData, setModalData] = useState([]);
+  const [showAmount, setShowAmount] = useState(false);
+  const [period, setPeriod] = useState('monthly');
+  const [showDateFilter, setShowDateFilter] = useState(false);
+  
+  const [ordersData, setOrdersData] = useState({
+    total: 0, complete: 0, pending: 0, normalComplete: 0,
+    urgentComplete: 0, urgentPending: 0, totalUrgent: 0,
+    paidAmount: 0, unpaidAmount: 0, expenses: 0, finalAmount: 0,
+  });
+  
+  const [expensesData, setExpensesData] = useState([]);
+  const [unpaidDueUser, setUnpaidDueUser] = useState([]);
+  const [unpaidDueUserModal, setUnpaidDueUserModal] = useState(false);
+  const [paymentModalVisible, setPaymentModalVisible] = useState(false);
+  const [selectedDueUser, setSelectedDueUser] = useState(null);
+  const [paidInputs, setPaidInputs] = useState({});
+  
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [showPicker, setShowPicker] = useState({ type: null, visible: false });
+  const [dateFilterActive, setDateFilterActive] = useState(false);
+
+  const periodOptions = ['daily', 'weekly', 'monthly'];
+
+  // --- INITIALIZATION ---
+  useFocusEffect(
+    useCallback(() => {
+      initializeDashboard();
+    }, [])
+  );
+
+  const initializeDashboard = async (forceRefresh = false) => {
+    if (!forceRefresh) setLoading(true);
+    try {
+      await fetchUserData();
+      await fetchAllData(dateFilterActive ? 'custom' : period, fromDate, toDate, forceRefresh);
+    } catch (error) {
+      console.error('Dashboard initialization error:', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    initializeDashboard(true);
+  };
+
+  // --- UTILS: DATE PARSING ---
+  const formatDate = (date) => {
+    if (!date) return 'N/A';
+    const d = new Date(date);
+    return `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getFullYear()}`;
+  };
+
+  const parseSelectedDate = (dateStr) => {
+    if (!dateStr) return null;
+    const [day, month, year] = dateStr.split('/').map(Number);
+    if (isNaN(day)) return null;
+    return new Date(year, month - 1, day);
+  };
+
+  const parseFirestoreDate = (dateStr) => {
+    if (!dateStr || typeof dateStr !== 'string') return null;
+    const parts = dateStr.trim().split(' ');
+    if (parts.length < 2) return null;
+    const [day, month, year] = parts[0].split('/').map(Number);
+    return new Date(year, month - 1, day);
+  };
+
+  const normalizeDate = (dateValue) => {
+    if (!dateValue) return null;
+    if (dateValue instanceof Date) return dateValue;
+    if (dateValue?.toDate) return dateValue.toDate();
+    if (typeof dateValue === 'string') return parseFirestoreDate(dateValue);
+    return null;
+  };
+
+  const isDateInPeriod = (date, periodOption, customFromDate = null, customToDate = null) => {
+    const normalizedDate = normalizeDate(date);
+    if (!normalizedDate || isNaN(normalizedDate.getTime())) return false;
+
+    if (customFromDate && customToDate) {
+      const from = parseSelectedDate(customFromDate);
+      const to = parseSelectedDate(customToDate);
+      if (!from || !to) return false;
+      from.setHours(0, 0, 0, 0);
+      to.setHours(23, 59, 59, 999);
+      return normalizedDate >= from && normalizedDate <= to;
+    }
+
+    const now = new Date();
+    const target = new Date(now);
+    target.setHours(0, 0, 0, 0);
+
+    switch (periodOption) {
+      case 'daily':
+         return normalizedDate >= target && normalizedDate < new Date(target.getTime() + 86400000);
+      case 'weekly':
+        target.setDate(now.getDate() - 7);
+        return normalizedDate >= target && normalizedDate <= now;
+      case 'monthly':
+        target.setMonth(now.getMonth() - 1);
+        return normalizedDate >= target && normalizedDate <= now;
+      default:
+        return false;
+    }
+  };
+
+  // --- DATA FETCHING (MODERNIZED FIREBASE) ---
+  
+  // Generic Helper for Cache-First Strategy
+  const fetchWithCacheStrategy = async (queryRef, forceServer = false) => {
+    try {
+      if (forceServer) throw new Error("Force Refresh");
+      const snapshot = await getDocsFromCache(queryRef);
+      if (snapshot.empty) throw new Error("Cache empty");
+      return snapshot;
+    } catch (e) {
+      return await getDocsFromServer(queryRef);
+    }
+  };
+
+  const fetchUserData = async () => {
+    const session = await getUserSession();
+    if (!session?.phone) return;
+
+    try {
+      const db = getFirestore();
+      const userDocRef = doc(db, 'UsersData', session.phone);
+      // User data changes rarely, try cache
+      const snap = await getDoc(userDocRef).catch(() => null);
+      
+      if (snap?.exists()) {
+        const user = snap.data();
+        if (user.Role === 'Tailor') {
+           if (!user.garmentsFeature || !user.measurementFeature || !user.costList) {
+              // Silent check or use a non-intrusive banner instead of blocking Alert in prod
+           }
+        }
+      }
+    } catch (error) {
+      console.log('User fetch error', error);
+    }
+  };
+
+  const fetchExpenses = async (periodOption, customFrom, customTo, forceRefresh) => {
+    const session = await getUserSession();
+    if (!session?.phone) return [];
+    
+    try {
+      const db = getFirestore();
+      const q = query(collection(db, 'UsersData', session.phone, 'ShopExpenses'));
+      const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
+      
+      const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      const filtered = data.filter(e => isDateInPeriod(e.date, periodOption, customFrom, customTo));
+      setExpensesData(filtered);
+      return filtered;
+    } catch (e) {
+      console.error("Expenses Fetch Error", e);
+      return [];
+    }
+  };
+
+  const fetchOrders = async (periodOption, customFrom, customTo, forceRefresh) => {
+    const session = await getUserSession();
+    if (!session?.phone) return {};
+
+    try {
+      const db = getFirestore();
+      const q = query(collection(db, 'UsersData', session.phone, 'PlaceOrders'));
+      const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
+
+      let stats = {
+        total: 0, complete: 0, pending: 0, normalComplete: 0, urgentComplete: 0,
+        urgentPending: 0, totalUrgent: 0, paidAmount: 0, unpaidAmount: 0
+      };
+      
+      const filteredList = [];
+
+      snapshot.docs.forEach(docSnap => {
+        const data = docSnap.data();
+        // Safe access to orders array
+        const orders = Array.isArray(data.orders) ? data.orders : [];
+        
+        // 1. Calculate Unpaid (Global, not filtered by date usually, but depends on business logic)
+        // Assuming unpaid is cumulative, we sum all unpaid regardless of date
+        stats.unpaidAmount += orders.reduce((sum, o) => sum + Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0), 0);
+
+        // 2. Filter for Period stats
+        const periodOrders = orders.filter(o => o.orderAt && isDateInPeriod(o.orderAt, periodOption, customFrom, customTo));
+
+        periodOrders.forEach(o => {
+           const status = o.Status?.toLowerCase();
+           const isUrgent = o.orderType?.toLowerCase() === 'urgent';
+           const paid = Number(o.AmountStatus?.Paid || 0);
+
+           if (['pending', 'complete', 'inprocess'].includes(status)) stats.total++;
+           
+           if (status === 'complete') {
+             stats.complete++;
+             isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
+           }
+           if (status === 'pending') {
+             stats.pending++;
+             if (isUrgent) stats.urgentPending++;
+           }
+           
+           stats.paidAmount += paid;
+
+           filteredList.push({
+             id: docSnap.id,
+             customer: data.name,
+             address: data.address,
+             phone: data.phone,
+             status,
+             urgent: isUrgent,
+             date: o.orderAt,
+             image: data.Image || data.image || 'https://via.placeholder.com/100',
+             amountStatus: o.AmountStatus
+           });
+        });
+      });
+
+      stats.totalUrgent = stats.urgentComplete + stats.urgentPending;
+      setModalData(filteredList);
+      return stats;
+    } catch (e) {
+      console.error("Orders Fetch Error", e);
+      return {};
+    }
+  };
+
+  const fetchAllData = async (periodOpt, cFrom, cTo, forceRefresh) => {
+    const [ordersRes, expensesRes] = await Promise.all([
+      fetchOrders(periodOpt, cFrom, cTo, forceRefresh),
+      fetchExpenses(periodOpt, cFrom, cTo, forceRefresh)
+    ]);
+
+    const totalExp = expensesRes.reduce((sum, i) => sum + Number(i.amount || 0), 0);
+    setOrdersData({
+      ...ordersRes,
+      expenses: totalExp,
+      finalAmount: (ordersRes.paidAmount || 0) - totalExp
+    });
+  };
+
+  // --- ACTIONS ---
+  const handlePeriodChange = (opt) => {
+    setPeriod(opt);
+    setDateFilterActive(false);
+    setFromDate(''); setToDate('');
+    fetchAllData(opt, null, null, false);
+  };
+
+  const handleDateFilter = () => {
+    if (!fromDate || !toDate) return Alert.alert('Validation', 'Select both dates');
+    const f = parseSelectedDate(fromDate);
+    const t = parseSelectedDate(toDate);
+    if (f > t) return Alert.alert('Validation', 'From date cannot be after To date');
+    
+    setDateFilterActive(true);
+    fetchAllData('custom', fromDate, toDate, false);
+  };
+
+  const fetchUnpaidUsers = async () => {
+    // Re-fetch strictly from server to ensure accurate debt collection
+    setLoading(true);
+    try {
+      const session = await getUserSession();
+      const db = getFirestore();
+      const q = query(collection(db, 'UsersData', session.phone, 'PlaceOrders'));
+      const snap = await getDocsFromServer(q);
+      
+      const users = [];
+      snap.forEach(d => {
+        const data = d.data();
+        const orders = data.orders || [];
+        const dueOrders = orders.filter(o => Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0) > 0);
+        const totalDue = dueOrders.reduce((sum, o) => sum + Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0), 0);
+        
+        if (totalDue > 0) {
+          users.push({ id: d.id, ...data, totalDue, orders: dueOrders });
+        }
+      });
+      setUnpaidDueUser(users);
+      setModalTitle('Unpaid Customers');
+      setUnpaidDueUserModal(true);
+    } catch(e) { Alert.alert("Error", "Could not fetch unpaid users"); }
+    finally { setLoading(false); }
+  };
+
+  const handlePaymentUpdate = async () => {
+    try {
+      const db = getFirestore();
+      const session = await getUserSession();
+      const customerRef = doc(db, 'UsersData', session.phone, 'PlaceOrders', selectedDueUser.phone);
+      const snap = await getDoc(customerRef);
+      if (!snap.exists()) throw new Error("Customer not found");
+
+      const originalOrders = snap.data().orders || [];
+      let updated = false;
+
+      const newOrders = originalOrders.map(o => {
+        const payAmount = Number(paidInputs[o.id]);
+        if (!payAmount) return o;
+
+        updated = true;
+        const currentPaid = Number(o.AmountStatus?.Paid || 0);
+        const currentUnpaid = Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0);
+        
+        return {
+          ...o,
+          AmountStatus: { Paid: currentPaid + payAmount, Unpaid: currentUnpaid - payAmount }
+        };
+      });
+
+      if (updated) {
+        await updateDoc(customerRef, { orders: newOrders });
+        setPaymentModalVisible(false);
+        setPaidInputs({});
+        Alert.alert("Success", "Payments recorded successfully");
+        initializeDashboard(true); // Force refresh to update financials
+      }
+    } catch (e) {
+      Alert.alert("Error", "Payment update failed");
+      console.error(e);
+    }
+  };
+
+  // --- MEMOIZED UI VALUES ---
+  const periodDisplayText = useMemo(() => dateFilterActive ? `${fromDate} - ${toDate}` : period.toUpperCase(), [period, dateFilterActive, fromDate, toDate]);
+
+  // --- RENDER HELPERS ---
+  const renderStatRow = (label, value, color) => (
+    <View style={styles.statRow}>
+      <Text style={[styles.statLabel, { color: colors.subText }]}>{label}</Text>
+      <Text style={[styles.statValue, { color: color || colors.text }]}>{value}</Text>
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
+      
+      <ScrollView 
+        contentContainerStyle={styles.scrollContent} 
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+      >
+        
+        {/* 1. FINANCIAL SUMMARY CARD */}
+        <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
+          <TouchableOpacity 
+            style={styles.cardHeader} 
+            onPress={() => setShowAmount(!showAmount)}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Financial Overview</Text>
+            <Text style={{ fontSize: 18, color: colors.primary }}>{showAmount ? '▼' : '▶'}</Text>
+          </TouchableOpacity>
+          
+          {showAmount ? (
+            <View style={styles.cardBody}>
+              {renderStatRow("Total Revenue", `Rs. ${ordersData.paidAmount}`, colors.primary)}
+              <TouchableOpacity onPress={fetchUnpaidUsers}>
+                 {renderStatRow("Unpaid Due (Tap to View)", `Rs. ${ordersData.unpaidAmount}`, colors.danger)}
+              </TouchableOpacity>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+              {renderStatRow("Total Expenses", `Rs. ${ordersData.expenses}`, colors.warning)}
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+              {renderStatRow("Net Profit", `Rs. ${ordersData.finalAmount}`, colors.success)}
+            </View>
+          ) : (
+            <Text style={[styles.hiddenText, { color: colors.subText }]}>Tap to reveal financial data</Text>
+          )}
+        </View>
+
+        {/* 2. FILTERS */}
+        <View style={styles.filterSection}>
+          {/* Period Tabs */}
+          <View style={styles.periodTabs}>
+            {periodOptions.map(opt => (
+              <TouchableOpacity
+                key={opt}
+                style={[styles.tab, period === opt && !dateFilterActive && { backgroundColor: colors.primary }]}
+                onPress={() => handlePeriodChange(opt)}
+              >
+                <Text style={[styles.tabText, { color: (period === opt && !dateFilterActive) ? '#FFF' : colors.text }]}>
+                  {opt.toUpperCase()}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          {/* Date Filter Toggle */}
+          <TouchableOpacity 
+            style={styles.dateToggle} 
+            onPress={() => setShowDateFilter(!showDateFilter)}
+          >
+            <Text style={{ color: colors.primary, fontWeight: '600' }}>
+              {showDateFilter ? 'Hide Date Filter' : 'Custom Date Range'}
+            </Text>
+          </TouchableOpacity>
+
+          {showDateFilter && (
+            <View style={[styles.dateFilterContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
+               <View style={styles.dateRow}>
+                 <TouchableOpacity 
+                   style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
+                   onPress={() => setShowPicker({ type: 'from', visible: true })}
+                 >
+                    <Text style={{ color: fromDate ? colors.text : colors.placeholder }}>{fromDate || 'From Date'}</Text>
+                 </TouchableOpacity>
+                 <TouchableOpacity 
+                   style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
+                   onPress={() => setShowPicker({ type: 'to', visible: true })}
+                 >
+                    <Text style={{ color: toDate ? colors.text : colors.placeholder }}>{toDate || 'To Date'}</Text>
+                 </TouchableOpacity>
+                 <TouchableOpacity style={[styles.searchBtn, { backgroundColor: colors.primary }]} onPress={handleDateFilter}>
+                    <Text style={{ color: '#FFF' }}>🔍</Text>
+                 </TouchableOpacity>
+               </View>
+            </View>
+          )}
+        </View>
+
+        <Text style={[styles.sectionHeader, { color: colors.subText }]}>STATS FOR: {periodDisplayText}</Text>
+
+        {/* 3. ORDER STATISTICS */}
+        <TouchableOpacity 
+          style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}
+          onPress={() => { setModalTitle('Detailed Orders'); setModalVisible(true); }}
+        >
+           <View style={styles.cardHeader}>
+             <Text style={[styles.cardTitle, { color: colors.text }]}>Order Statistics</Text>
+             <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.total} Orders</Text>
+           </View>
+           <View style={styles.statsGrid}>
+              <View style={styles.gridItem}>
+                 <Text style={[styles.gridLabel, { color: colors.subText }]}>Complete</Text>
+                 <Text style={[styles.gridValue, { color: colors.success }]}>{ordersData.complete}</Text>
+              </View>
+              <View style={styles.gridItem}>
+                 <Text style={[styles.gridLabel, { color: colors.subText }]}>Pending</Text>
+                 <Text style={[styles.gridValue, { color: colors.warning }]}>{ordersData.pending}</Text>
+              </View>
+              <View style={styles.gridItem}>
+                 <Text style={[styles.gridLabel, { color: colors.subText }]}>Urgent</Text>
+                 <Text style={[styles.gridValue, { color: colors.danger }]}>{ordersData.totalUrgent}</Text>
+              </View>
+           </View>
+        </TouchableOpacity>
+
+        {/* 4. EXPENSES LIST */}
+        <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
+           <View style={styles.cardHeader}>
+             <Text style={[styles.cardTitle, { color: colors.text }]}>🛍️ Expenses</Text>
+             <Text style={{ color: colors.warning, fontWeight: '700' }}>Rs. {ordersData.expenses}</Text>
+           </View>
+           {expensesData.length === 0 ? (
+             <Text style={{ textAlign: 'center', padding: 20, color: colors.subText }}>No expenses recorded.</Text>
+           ) : (
+             expensesData.map((item, index) => (
+               <View key={index} style={[styles.listItem, { borderBottomColor: colors.divider }]}>
+                 <View>
+                    <Text style={[styles.itemTitle, { color: colors.text }]}>{item.type}</Text>
+                    <Text style={[styles.itemSub, { color: colors.subText }]}>{item.date}</Text>
+                 </View>
+                 <Text style={[styles.itemValue, { color: colors.warning }]}>Rs. {item.amount}</Text>
+               </View>
+             ))
+           )}
+        </View>
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+
+      {/* --- DATE PICKER MODAL --- */}
+      {showPicker.visible && (
+        <DateTimePicker
+          value={new Date()}
+          mode="date"
+          display="default"
+          onChange={(event, selectedDate) => {
+            setShowPicker({ ...showPicker, visible: false });
+            if (event.type === 'set' && selectedDate) {
+              const f = formatDate(selectedDate);
+              showPicker.type === 'from' ? setFromDate(f) : setToDate(f);
+            }
+          }}
+        />
+      )}
+
+      {/* --- GENERIC LIST MODAL (ORDERS) --- */}
+      <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>{modalTitle}</Text>
+              <TouchableOpacity onPress={() => setModalVisible(false)}>
+                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+            <FlatList
+              data={modalData.sort((a,b) => (a.status === 'pending' ? -1 : 1))}
+              keyExtractor={(item, idx) => idx.toString()}
+              renderItem={({ item }) => (
+                <View style={[styles.orderCard, { backgroundColor: colors.highlightCard, borderColor: colors.border }]}>
+                  <View style={styles.orderCardHeader}>
+                    <Text style={[styles.orderCustomer, { color: colors.text }]}>{item.customer}</Text>
+                    <Text style={{ fontSize: 12, color: item.urgent ? colors.danger : colors.primary, fontWeight: '700' }}>
+                      {item.urgent ? 'URGENT' : 'NORMAL'}
+                    </Text>
+                  </View>
+                  <Text style={{ color: colors.subText, fontSize: 12 }}>{item.status.toUpperCase()} • {item.date}</Text>
+                </View>
+              )}
+              ListEmptyComponent={<Text style={{textAlign: 'center', color: colors.subText, marginTop: 20}}>No orders found.</Text>}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* --- UNPAID USERS MODAL --- */}
+      <Modal visible={unpaidDueUserModal} transparent animationType="fade" onRequestClose={() => setUnpaidDueUserModal(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.modalHeaderRow}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Pending Payments</Text>
+              <TouchableOpacity onPress={() => setUnpaidDueUserModal(false)}>
+                 <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+            <FlatList
+              data={unpaidDueUser}
+              keyExtractor={(item) => item.id}
+              renderItem={({ item }) => (
+                <TouchableOpacity 
+                  style={[styles.listItem, { borderBottomColor: colors.divider }]} 
+                  onPress={() => { setSelectedDueUser(item); setPaidInputs({}); setPaymentModalVisible(true); }}
+                >
+                  <View>
+                    <Text style={[styles.itemTitle, { color: colors.text }]}>{item.name}</Text>
+                    <Text style={[styles.itemSub, { color: colors.subText }]}>{item.phone}</Text>
+                  </View>
+                  <View style={{alignItems: 'flex-end'}}>
+                    <Text style={[styles.itemValue, { color: colors.danger }]}>Rs. {item.totalDue}</Text>
+                    <Text style={{fontSize: 10, color: colors.primary}}>Tap to Pay ›</Text>
+                  </View>
+                </TouchableOpacity>
+              )}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* --- PAYMENT ENTRY MODAL --- */}
+      <Modal visible={paymentModalVisible} transparent animationType="slide" onRequestClose={() => setPaymentModalVisible(false)}>
+         <View style={styles.modalOverlay}>
+            <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+               <Text style={[styles.modalTitle, { color: colors.text, marginBottom: 15 }]}>Receiving Payment</Text>
+               <Text style={{color: colors.subText, marginBottom: 20}}>Enter amount for {selectedDueUser?.name}</Text>
+               
+               <ScrollView style={{maxHeight: 300}}>
+                 {selectedDueUser?.orders.map((order, idx) => (
+                   <View key={order.id} style={{marginBottom: 15}}>
+                      <Text style={{color: colors.text, fontSize: 14, marginBottom: 5}}>
+                        Order #{idx+1} ({order.orderType}) - Due: <Text style={{fontWeight: 'bold'}}>Rs.{order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid}</Text>
+                      </Text>
+                      <TextInput 
+                        style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
+                        placeholder="Enter Amount"
+                        placeholderTextColor={colors.placeholder}
+                        keyboardType="numeric"
+                        value={paidInputs[order.id] || ''}
+                        onChangeText={(t) => {
+                           const max = Number(order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid || 0);
+                           if(Number(t) > max) return;
+                           setPaidInputs(p => ({...p, [order.id]: t}));
+                        }}
+                      />
+                   </View>
+                 ))}
+               </ScrollView>
+
+               <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={handlePaymentUpdate}>
+                 <Text style={styles.primaryButtonText}>Confirm Payment</Text>
+               </TouchableOpacity>
+               <TouchableOpacity style={{alignItems: 'center', marginTop: 15}} onPress={() => setPaymentModalVisible(false)}>
+                 <Text style={{color: colors.subText}}>Cancel</Text>
+               </TouchableOpacity>
+            </View>
+         </View>
+      </Modal>
+
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  scrollContent: { padding: 16 },
+  
+  // Cards
+  card: { borderRadius: 16, padding: 20, marginBottom: 20, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 12, elevation: 5 },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
+  cardTitle: { fontSize: 18, fontWeight: '700' },
+  cardBody: { marginTop: 10 },
+  hiddenText: { textAlign: 'center', fontStyle: 'italic', marginVertical: 10 },
+  
+  // Stats
+  statRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
+  statLabel: { fontSize: 15 },
+  statValue: { fontSize: 16, fontWeight: '700' },
+  divider: { height: 1, width: '100%', marginVertical: 10 },
+  
+  // Grid
+  statsGrid: { flexDirection: 'row', justifyContent: 'space-between' },
+  gridItem: { alignItems: 'center', flex: 1 },
+  gridLabel: { fontSize: 12, marginBottom: 4 },
+  gridValue: { fontSize: 20, fontWeight: '700' },
+
+  // List Items
+  listItem: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1 },
+  itemTitle: { fontSize: 16, fontWeight: '600' },
+  itemSub: { fontSize: 13, marginTop: 2 },
+  itemValue: { fontSize: 16, fontWeight: '700' },
+
+  // Filters
+  filterSection: { marginBottom: 20 },
+  periodTabs: { flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.05)', borderRadius: 8, padding: 4, marginBottom: 10 },
+  tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 6 },
+  tabText: { fontSize: 13, fontWeight: '600' },
+  dateToggle: { alignItems: 'center', padding: 8 },
+  dateFilterContainer: { marginTop: 10, padding: 12, borderRadius: 10, borderWidth: 1 },
+  dateRow: { flexDirection: 'row', gap: 8 },
+  dateInput: { flex: 1, padding: 10, borderRadius: 8, borderWidth: 1, alignItems: 'center' },
+  searchBtn: { paddingHorizontal: 15, justifyContent: 'center', borderRadius: 8 },
+  sectionHeader: { fontSize: 12, fontWeight: '700', marginBottom: 10, letterSpacing: 1, textTransform: 'uppercase' },
+
+  // Modals
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' },
+  modalContent: { width: width * 0.9, maxWidth: 400, borderRadius: 20, padding: 24, maxHeight: '80%' },
+  modalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  modalTitle: { fontSize: 20, fontWeight: '700' },
+  closeX: { fontSize: 24, fontWeight: '400' },
+  
+  // Order Cards in Modal
+  orderCard: { padding: 12, borderRadius: 8, marginBottom: 10, borderWidth: 1 },
+  orderCardHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 5 },
+  orderCustomer: { fontWeight: '700', fontSize: 15 },
+
+  // Inputs & Buttons
+  input: { borderRadius: 8, borderWidth: 1, padding: 12, fontSize: 16 },
+  primaryButton: { borderRadius: 10, paddingVertical: 14, alignItems: 'center', marginTop: 20 },
+  primaryButtonText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  badge: { fontSize: 12, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, overflow: 'hidden', fontWeight: '600' }
+});

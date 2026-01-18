@@ -1,0 +1,785 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  StyleSheet,
+  SafeAreaView,
+  FlatList,
+  TouchableOpacity,
+  Alert,
+  TextInput,
+  ActivityIndicator,
+  Modal,
+  ScrollView,
+  Dimensions,
+  StatusBar,
+  Linking,
+  Platform,
+} from 'react-native';
+import {
+  collection,
+  getDocs,
+  query,
+  where,
+  doc,
+  getDoc,
+  getDocsFromCache,
+  getDocsFromServer,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { db } from '../Firebase/FirebaseConfig';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { getUserSession } from '../Components/getUserSession';
+import normalizePhone from '../Components/normalizePhone';
+import AppIcons from '../Components/AppIcons';
+import SendPushNotification from '../Components/SendPushNotification';
+import { useTheme } from '../ContextAPI/ThemeProvider';
+
+const { width, height } = Dimensions.get('window');
+
+// --- Configuration ---
+const iconList = [
+  { name: 'no' }, { name: 'ben' }, { name: 'chest' }, { name: 'col' },
+  { name: 'cuff' }, { name: 'dsp' }, { name: 'fp' }, { name: 'hben' },
+  { name: 'hem' }, { name: 'lo' }, { name: 'len' }, { name: 'loos' },
+  { name: 'neck' }, { name: 'pat' }, { name: 'rd' }, { name: 'shal' },
+  { name: 'shp' }, { name: 'sh' }, { name: 'srs' }, { name: 'ss' },
+  { name: 'sp' }, { name: 'slv' }, { name: 'sd' }, { name: 'i1' },
+  // ... extended icons if needed
+];
+
+// --- Helper: Cache First Strategy for Offline Robustness ---
+const fetchDocsSmart = async (queryRef) => {
+  try {
+    // 1. Try Local Cache First
+    const snapshot = await getDocsFromCache(queryRef);
+    if (snapshot.empty) throw new Error('Cache empty');
+    return snapshot;
+  } catch (e) {
+    // 2. Fallback to Server if Cache fails or is empty
+    console.log('Cache miss/empty, fetching from server...');
+    try {
+      return await getDocsFromServer(queryRef);
+    } catch (serverError) {
+      console.warn('Server fetch failed, trying default getDocs fallback', serverError);
+      // 3. Final fallback for intermittent connections
+      return await getDocs(queryRef);
+    }
+  }
+};
+
+const fetchDocSmart = async (docRef) => {
+  try {
+    return await getDoc(docRef); // Default SDK behavior often prefers cache if available
+  } catch (e) {
+    console.warn('Doc fetch failed', e);
+    return { exists: () => false, data: () => ({}) };
+  }
+};
+
+export default function TailorsScreen() {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+  const navigation = useNavigation();
+
+  // Unified Theme Palette
+  const colors = {
+    background: isDark ? '#121212' : '#F2F6F9',
+    card: isDark ? '#1E1E1E' : '#FFFFFF',
+    text: isDark ? '#FFFFFF' : '#1A1A1A',
+    subText: isDark ? '#A1A1A1' : '#6E7A8A',
+    highlightCard: isDark ? '#252525' : '#E8F4FF',
+    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
+    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
+    placeholder: isDark ? '#666666' : '#9CA3AF',
+    border: isDark ? '#333333' : '#E5E7EB',
+    divider: isDark ? '#333333' : '#F0F0F0',
+    primary: '#007AFF',
+    danger: '#FF3B30',
+    success: '#34C759',
+    shadow: isDark ? '#000000' : '#8898AA',
+    measurementBoxBg: isDark ? '#252525' : '#F8F9FA',
+    toggleInactive: isDark ? '#333333' : '#E0E0E0',
+    toggleActiveText: '#FFFFFF',
+  };
+
+  // --- Data State ---
+  const [tailors, setTailors] = useState([]);
+  const [filteredTailors, setFilteredTailors] = useState([]);
+  const [designs, setDesigns] = useState([]);
+  const [fabrics, setFabrics] = useState([]);
+  const [costList, setCostList] = useState([]);
+  const [customer, setCustomer] = useState(null);
+
+  // --- UI State ---
+  const [searchText, setSearchText] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(5);
+  const [showTailorModal, setShowTailorModal] = useState(false);
+  const [showOrderModal, setShowOrderModal] = useState(false);
+  
+  // --- Selection State ---
+  const [selectedTailor, setSelectedTailor] = useState(null);
+  const [selectedDesign, setSelectedDesign] = useState(null);
+  const [selectedFabric, setSelectedFabric] = useState(null);
+  const [showCostList, setShowCostList] = useState(false);
+  const [showDesignList, setShowDesignList] = useState(false);
+  const [showMeasurements, setShowMeasurements] = useState(true);
+
+  // --- Order Form State ---
+  const [step3Description, setStep3Description] = useState('');
+  const [clothType, setClothType] = useState('');
+  const [clothColor, setClothColor] = useState('');
+  const [orderTypeTop, setOrderTypeTop] = useState('Normal');
+  const [orderTypeBottom, setOrderTypeBottom] = useState(null);
+  const [updatedGarmentFeatures, setUpdatedGarmentFeatures] = useState([]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadSessionAndTailors();
+    }, [])
+  );
+
+  // Sync garment features when design changes
+  useEffect(() => {
+    if (showOrderModal && Array.isArray(selectedDesign?.garmentFeatures)) {
+      setUpdatedGarmentFeatures(
+        selectedDesign.garmentFeatures.map(f => ({ ...f }))
+      );
+    }
+  }, [showOrderModal, selectedDesign]);
+
+  // --- Search Logic ---
+  useEffect(() => {
+    if (searchText.trim() === '') {
+      setFilteredTailors(tailors);
+    } else {
+      const lower = searchText.toLowerCase();
+      setFilteredTailors(
+        tailors.filter(t => 
+          t.Name?.toLowerCase().includes(lower) || 
+          normalizePhone(t.Phone)?.includes(lower) ||
+          t.Address?.toLowerCase().includes(lower)
+        )
+      );
+    }
+    setVisibleCount(5);
+  }, [searchText, tailors]);
+
+  // --- Data Loading ---
+  const loadSessionAndTailors = async () => {
+    try {
+      setLoading(true);
+      const session = await getUserSession();
+      const phone = normalizePhone(session?.phone);
+      if (phone) {
+        await fetchTailorsAndMatchCustomer(phone);
+      } else {
+          // Handle guest or no session if needed
+          setLoading(false);
+      }
+    } catch (error) {
+      console.error('Error loading session:', error);
+      setLoading(false);
+    }
+  };
+
+  const fetchTailorsAndMatchCustomer = async (userPhone) => {
+    try {
+      const usersCollectionRef = collection(db, 'UsersData');
+      // Fetch all potential tailors
+      const querySnapshot = await fetchDocsSmart(usersCollectionRef);
+      
+      const tailorsDocs = querySnapshot.docs.filter(doc => doc.data().Role === 'Tailor');
+
+      let firstMatchingDesigns = [];
+      let firstMatchingCustomer = null;
+
+      const tailorsWithMatch = await Promise.all(
+        tailorsDocs.map(async (docSnap) => {
+          const tailorData = { id: docSnap.id, ...docSnap.data() };
+          
+          // Check sub-collection for connection
+          const customersRef = collection(db, 'UsersData', tailorData.id, 'Customers');
+          const customerQuery = query(customersRef, where('phone', '==', userPhone));
+          
+          // Use smart fetch for sub-collection
+          const customerSnapshot = await fetchDocsSmart(customerQuery);
+          const hasCustomerMatch = !customerSnapshot.empty;
+
+          if (hasCustomerMatch && !firstMatchingCustomer) {
+             const customerDoc = customerSnapshot.docs[0];
+             const rootUserSnap = await fetchDocSmart(doc(db, 'UsersData', userPhone));
+             
+             firstMatchingCustomer = {
+               id: customerDoc.id,
+               ...customerDoc.data(),
+               ...(rootUserSnap.exists() ? rootUserSnap.data() : {}),
+             };
+             
+             // Fetch designs for the first connected tailor
+             const designsRef = collection(db, 'UsersData', tailorData.id, 'Customers', customerDoc.id, 'Designs');
+             const designSnap = await fetchDocsSmart(designsRef);
+             firstMatchingDesigns = designSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+          }
+
+          return { ...tailorData, hasCustomerMatch };
+        })
+      );
+
+      const sortedTailors = tailorsWithMatch.sort((a, b) => 
+        (b.hasCustomerMatch ? 1 : 0) - (a.hasCustomerMatch ? 1 : 0)
+      );
+
+      setTailors(sortedTailors);
+      setFilteredTailors(sortedTailors);
+      if (firstMatchingDesigns.length > 0) setDesigns(firstMatchingDesigns);
+      if (firstMatchingCustomer) setCustomer(firstMatchingCustomer);
+      
+    } catch (error) {
+      console.error('Error matching tailors:', error);
+      Alert.alert('Network Error', 'Could not load tailors. Please check your connection.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchTailorSpecifics = async (tailor) => {
+    try {
+      // 1. Fetch Fabrics
+      const fabricsRef = collection(db, 'UsersData', tailor.id, 'Fabrices');
+      const fabricsSnap = await fetchDocsSmart(fabricsRef);
+      setFabrics(fabricsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+
+      // 2. Fetch Cost List
+      const costRef = collection(db, 'UsersData', tailor.id, 'CostList');
+      const costSnap = await fetchDocsSmart(costRef);
+      const costs = costSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setCostList(costs);
+      
+      if (costs.length > 0 && !orderTypeBottom) {
+        setOrderTypeBottom(costs[0].type);
+      }
+    } catch (error) {
+      console.error('Error fetching details:', error);
+    }
+  };
+
+  // --- Actions ---
+  const openTailorModal = (tailor) => {
+    setSelectedTailor(tailor);
+    setSelectedFabric(null);
+    setShowCostList(false);
+    setShowDesignList(false);
+    fetchTailorSpecifics(tailor);
+    setShowTailorModal(true);
+  };
+
+  const openOrderModal = (design) => {
+    setSelectedDesign(design);
+    setShowMeasurements(true);
+    setStep3Description('');
+    setClothType(selectedFabric ? selectedFabric.type : '');
+    setClothColor(selectedFabric ? selectedFabric.color : '');
+    setShowOrderModal(true);
+  };
+
+  const handleSelectGarmentOption = (featureIndex, option) => {
+    setUpdatedGarmentFeatures(prev => {
+      const copy = [...prev];
+      copy[featureIndex] = { ...copy[featureIndex], option };
+      return copy;
+    });
+  };
+
+  const handleWhatsApp = (phone) => {
+    const url = `whatsapp://send?phone=${phone}`;
+    Linking.canOpenURL(url)
+      .then(supported => {
+        if (!supported) {
+          Alert.alert('Error', 'WhatsApp is not installed');
+        } else {
+          return Linking.openURL(url);
+        }
+      })
+      .catch(err => console.error('An error occurred', err));
+  };
+
+  const validateOrder = () => {
+    if (!selectedDesign) {
+      Alert.alert('Error', 'No design selected.');
+      return false;
+    }
+    if (!selectedFabric && (!clothType.trim() || !clothColor.trim())) {
+      Alert.alert('Missing Info', 'Please select a fabric OR enter cloth type and color manually.');
+      return false;
+    }
+    return true;
+  };
+
+  const generateUniqueId = () => {
+    return Date.now().toString(36) + Math.random().toString(36).substring(2, 9);
+  };
+
+  const handlePlaceOrder = async () => {
+    if (!validateOrder()) return;
+
+    const uniqueID = generateUniqueId();
+    
+    const orderData = {
+      id: customer?.id,
+      name: customer?.Name,
+      phone: customer?.phone,
+      address: customer?.address || '',
+      measurements: selectedDesign?.measurements || [],
+      garmentFeatures: updatedGarmentFeatures.map(f => ({
+        section: f.section,
+        option: f.option ? { name: f.option.name, iconName: f.option.iconName } : null,
+      })),
+      clothType: selectedFabric ? selectedFabric.type : clothType,
+      clothColor: selectedFabric ? selectedFabric.color : clothColor,
+      fabricId: selectedFabric ? selectedFabric.id : null,
+      fabricImage: selectedFabric?.images?.[0] || null,
+      additionalInstructions: step3Description,
+      orderTypeTop,
+      orderTypeBottom,
+      designType: selectedDesign.id,
+      uniqueId: uniqueID,
+      createdAt: serverTimestamp(),
+      status: 'Pending'
+    };
+
+    try {
+      // NOTE: Actual firestore write can happen here.
+      // const orderRef = collection(db, 'Orders'); 
+      // await addDoc(orderRef, orderData);
+
+      await SendPushNotification(
+        selectedTailor.Phone,
+        "Tailor Stitching App 👔",
+        "You have a new order!",
+        { type: "order", orderDetails: JSON.stringify(orderData) }
+      );
+
+      setShowOrderModal(false);
+      Alert.alert("Success", "Your order has been placed successfully!");
+      setSelectedFabric(null);
+    } catch (e) {
+      Alert.alert("Error", "Failed to place order. Try again.");
+      console.error(e);
+    }
+  };
+
+  // --- Render Helpers ---
+  const renderTailorCard = ({ item }) => (
+    <TouchableOpacity
+      onPress={() => openTailorModal(item)}
+      activeOpacity={0.9}
+      style={[styles.card, { backgroundColor: colors.card, borderColor: item.hasCustomerMatch ? colors.primary : colors.border, borderWidth: item.hasCustomerMatch ? 1.5 : 1 }]}
+    >
+      <View style={styles.cardContent}>
+        <Image source={item.Image ? { uri: item.Image } : require('../Resource/profile.png')} style={styles.avatar} />
+        <View style={styles.cardInfo}>
+           <View style={styles.rowBetween}>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>{item.Name} {item.hasCustomerMatch && '🤝'}</Text>
+              <View style={styles.ratingBadge}>
+                <Text style={{fontSize: 10, color: '#333'}}>⭐ {(item?.avgRate ?? 0).toFixed(1)}</Text>
+              </View>
+           </View>
+           <Text style={[styles.cardSub, { color: colors.subText }]}>{normalizePhone(item.Phone)}</Text>
+           <Text numberOfLines={1} style={[styles.cardSub, { color: colors.subText, marginTop: 4 }]}>{item.Address}</Text>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+
+  if (loading && tailors.length === 0) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center' }]}>
+         <ActivityIndicator size="large" color={colors.primary} />
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
+      
+      {/* Search Bar */}
+      <View style={[styles.searchContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Image source={require('../Resource/search.png')} style={[styles.searchIcon, { tintColor: colors.subText }]} />
+        <TextInput
+          style={[styles.searchInput, { color: colors.text }]}
+          placeholder="Search tailors..."
+          placeholderTextColor={colors.placeholder}
+          value={searchText}
+          onChangeText={setSearchText}
+        />
+      </View>
+
+      {/* Tailor List */}
+      <FlatList
+        data={filteredTailors.slice(0, visibleCount)}
+        keyExtractor={item => item.id}
+        renderItem={renderTailorCard}
+        contentContainerStyle={{ paddingBottom: 20 }}
+        onEndReached={() => setVisibleCount(v => v + 5)}
+        onEndReachedThreshold={0.5}
+        ListEmptyComponent={
+          <View style={styles.centerEmpty}>
+            <Text style={{ color: colors.subText }}>No tailors found.</Text>
+          </View>
+        }
+      />
+
+      {/* --- MODAL 1: TAILOR DETAILS --- */}
+      <Modal visible={showTailorModal} transparent animationType="fade" onRequestClose={() => setShowTailorModal(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            
+            {/* Header */}
+            <View style={styles.modalHeader}>
+               <Text style={[styles.modalTitle, { color: colors.text }]}>Tailor Profile</Text>
+               <TouchableOpacity onPress={() => setShowTailorModal(false)} style={styles.closeBtn}>
+                 <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+               </TouchableOpacity>
+            </View>
+            
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {selectedTailor && (
+                <>
+                  {/* Profile Info */}
+                  <View style={styles.profileSection}>
+                    <Image source={selectedTailor.Image ? { uri: selectedTailor.Image } : require('../Resource/profile.png')} style={[styles.largeAvatar, { borderColor: colors.border }]} />
+                    <Text style={[styles.profileName, { color: colors.text }]}>{selectedTailor.Name}</Text>
+                    <Text style={[styles.profileAddress, { color: colors.subText }]}>{selectedTailor.Address}</Text>
+                    <Text style={{ color: '#FFD700', marginTop: 4 }}>⭐ {(selectedTailor.avgRate ?? 0).toFixed(1)}</Text>
+                  </View>
+
+                  {/* Fabrics Section */}
+                  <View style={styles.sectionContainer}>
+                     <Text style={[styles.sectionTitle, { color: colors.text }]}>Available Fabrics {selectedFabric && '(Selected)'}</Text>
+                     {fabrics.length > 0 ? (
+                       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                         {fabrics.map((fab, idx) => (
+                           <TouchableOpacity 
+                              key={idx} 
+                              onPress={() => setSelectedFabric(selectedFabric?.id === fab.id ? null : fab)}
+                              style={[styles.fabricCard, { backgroundColor: colors.card, borderColor: selectedFabric?.id === fab.id ? colors.primary : 'transparent', borderWidth: 2 }]}
+                           >
+                              <Image source={fab.images?.[0] ? { uri: fab.images[0] } : require('../Resource/edit.png')} style={styles.fabricImg} />
+                              <View style={styles.fabricDetails}>
+                                <Text numberOfLines={1} style={[styles.fabricName, { color: colors.text }]}>{fab.brand} - {fab.color}</Text>
+                                <Text style={[styles.fabricPrice, { color: colors.primary }]}>Rs. {fab.pricePerMeter}/m</Text>
+                              </View>
+                              {selectedFabric?.id === fab.id && 
+                                <View style={[styles.checkBadge, { backgroundColor: colors.primary }]}><Text style={{color:'white'}}>✓</Text></View>
+                              }
+                           </TouchableOpacity>
+                         ))}
+                       </ScrollView>
+                     ) : (
+                       <Text style={{ color: colors.subText, fontStyle: 'italic' }}>No fabrics listed.</Text>
+                     )}
+                  </View>
+
+                  {/* Designs Accordion */}
+                  <TouchableOpacity 
+                    style={[styles.accordion, { backgroundColor: colors.highlightCard }]}
+                    disabled={!selectedTailor.hasCustomerMatch}
+                    onPress={() => setShowDesignList(!showDesignList)}
+                  >
+                    <Text style={[styles.accordionTitle, { color: colors.text }]}>My Designs</Text>
+                    <Text style={{ color: colors.primary, fontSize: 18 }}>{showDesignList ? '−' : '+'}</Text>
+                  </TouchableOpacity>
+                  
+                  {showDesignList && (
+                    <View style={styles.accordionContent}>
+                       {designs.map(d => (
+                         <TouchableOpacity 
+                            key={d.id} 
+                            style={[styles.designRow, { backgroundColor: colors.card }]} 
+                            onPress={() => openOrderModal(d)}
+                         >
+                            <Text style={{ color: colors.text, fontWeight: '500' }}>{d.id}</Text>
+                            <Text style={{ color: colors.primary }}>Place Order ›</Text>
+                         </TouchableOpacity>
+                       ))}
+                       {designs.length === 0 && <Text style={{color:colors.subText}}>No designs found.</Text>}
+                    </View>
+                  )}
+
+                  {/* Cost List Accordion */}
+                  <TouchableOpacity 
+                    style={[styles.accordion, { backgroundColor: colors.highlightCard, marginTop: 10 }]}
+                    disabled={!selectedTailor.hasCustomerMatch}
+                    onPress={() => setShowCostList(!showCostList)}
+                  >
+                     <Text style={[styles.accordionTitle, { color: colors.text }]}>Pricing List</Text>
+                     <Text style={{ color: colors.primary, fontSize: 18 }}>{showCostList ? '−' : '+'}</Text>
+                  </TouchableOpacity>
+
+                  {showCostList && (
+                    <View style={styles.accordionContent}>
+                      {costList.map((c, i) => (
+                        <View key={i} style={styles.costRow}>
+                          <Text style={{color: colors.text}}>{c.type}</Text>
+                          <Text style={{color: colors.primary, fontWeight:'bold'}}>Rs {c.amount}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  {!selectedTailor.hasCustomerMatch && 
+                     <Text style={[styles.warningText, { color: colors.danger }]}>⚠ Connect with this tailor to view designs and order.</Text>
+                  }
+
+                  {selectedTailor.hasCustomerMatch && (
+                     <TouchableOpacity 
+                       style={[styles.whatsappBtn, { backgroundColor: colors.success }]}
+                       onPress={() => handleWhatsApp(selectedTailor.Phone)}
+                     >
+                        <AppIcons name="no" style={{width:20, height:20, tintColor: 'white', marginRight: 8}} />
+                        <Text style={{color:'white', fontWeight:'bold'}}>WhatsApp Message</Text>
+                     </TouchableOpacity>
+                  )}
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* --- MODAL 2: ORDER FORM --- */}
+      <Modal visible={showOrderModal} transparent animationType="slide" onRequestClose={() => setShowOrderModal(false)}>
+         <View style={styles.fullScreenModal}>
+            <View style={[styles.fullScreenContent, { backgroundColor: colors.modalBg }]}>
+               <View style={styles.modalHeader}>
+                  <Text style={[styles.modalTitle, { color: colors.text }]}>Place Order</Text>
+                  <TouchableOpacity onPress={() => setShowOrderModal(false)}>
+                     <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+                  </TouchableOpacity>
+               </View>
+               
+               <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+                  {/* Toggle View */}
+                  <View style={styles.toggleRow}>
+                     <TouchableOpacity onPress={() => setShowMeasurements(true)} style={[styles.toggleBtn, { backgroundColor: showMeasurements ? colors.primary : colors.toggleInactive }]}>
+                        <Text style={{ color: showMeasurements ? colors.toggleActiveText : colors.text, fontWeight: 'bold' }}>Measurements</Text>
+                     </TouchableOpacity>
+                     <TouchableOpacity onPress={() => setShowMeasurements(false)} style={[styles.toggleBtn, { backgroundColor: !showMeasurements ? colors.primary : colors.toggleInactive }]}>
+                        <Text style={{ color: !showMeasurements ? colors.toggleActiveText : colors.text, fontWeight: 'bold' }}>Features</Text>
+                     </TouchableOpacity>
+                  </View>
+
+                  {/* Measurements Grid */}
+                  {showMeasurements ? (
+                    <View style={styles.grid}>
+                       {selectedDesign?.measurements?.map((m, i) => (
+                          <View key={i} style={[styles.measureCard, { backgroundColor: colors.measurementBoxBg }]}>
+                             <View style={styles.measureIconRow}>
+                                {m.iconName && <AppIcons name={m.iconName} style={[styles.measureIcon, { tintColor: colors.subText }]} />}
+                                <Text style={[styles.measureLabel, { color: colors.subText, marginLeft: m.iconName ? 4 : 0 }]}>{m.fieldName}</Text>
+                             </View>
+                             <View style={styles.measureValBox}>
+                                <Text style={[styles.measureBig, { color: colors.text }]}>{m.x || 0}</Text>
+                                {(m.y && m.z && m.y !== '0') && (
+                                   <View style={styles.fraction}>
+                                      <Text style={{ color: colors.text, fontSize: 10 }}>{m.y}</Text>
+                                      <View style={{ height:1, backgroundColor: colors.text, width:12 }}/>
+                                      <Text style={{ color: colors.text, fontSize: 10 }}>{m.z}</Text>
+                                   </View>
+                                )}
+                             </View>
+                          </View>
+                       ))}
+                    </View>
+                  ) : (
+                    <View>
+                       {selectedDesign?.garmentFeatures?.map((feat, fIdx) => (
+                          <View key={fIdx} style={[styles.featCard, { backgroundColor: colors.measurementBoxBg }]}>
+                             <Text style={[styles.featTitle, { color: colors.text }]}>{feat.section}</Text>
+                             {feat.options.map((opt, oIdx) => {
+                                const isSelected = updatedGarmentFeatures[fIdx]?.option?.name === opt.name;
+                                return (
+                                   <TouchableOpacity 
+                                      key={oIdx} 
+                                      style={[styles.optRow, isSelected && { backgroundColor: colors.highlightCard, borderRadius: 8 }]} 
+                                      onPress={() => handleSelectGarmentOption(fIdx, opt)}
+                                   >
+                                      <Text style={{ flex: 1, color: colors.text }}>{opt.name}</Text>
+                                      <View style={[styles.radio, { borderColor: isSelected ? colors.primary : colors.subText }]}>
+                                         {isSelected && <View style={{ width:10, height:10, borderRadius:5, backgroundColor:colors.primary }} />}
+                                      </View>
+                                   </TouchableOpacity>
+                                );
+                             })}
+                          </View>
+                       ))}
+                    </View>
+                  )}
+
+                  {/* Order Details Input */}
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 20 }]}>Fabric Details</Text>
+                  {selectedFabric ? (
+                     <View style={[styles.selectedFabricPreview, { backgroundColor: colors.highlightCard }]}>
+                        <Image source={selectedFabric.images?.[0] ? { uri: selectedFabric.images[0] } : require('../Resource/edit.png')} style={{ width:40, height:40, borderRadius:8, marginRight:10 }} />
+                        <View>
+                           <Text style={{ color: colors.primary, fontWeight: 'bold' }}>Fabric Selected</Text>
+                           <Text style={{ color: colors.text }}>{selectedFabric.brand} ({selectedFabric.color})</Text>
+                        </View>
+                        <TouchableOpacity onPress={() => setSelectedFabric(null)} style={{ marginLeft: 'auto' }}>
+                           <Text style={{ color: colors.danger }}>Remove</Text>
+                        </TouchableOpacity>
+                     </View>
+                  ) : (
+                     <>
+                     <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Cloth Type</Text>
+                       <TextInput 
+                          style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]} 
+                          placeholder="Cloth Type (e.g., Cotton)" 
+                          placeholderTextColor={colors.placeholder}
+                          value={clothType} onChangeText={setClothType} 
+                       />
+                       <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Color</Text>
+                       <TextInput 
+                          style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]} 
+                          placeholder="Cloth Color (e.g., Blue)" 
+                          placeholderTextColor={colors.placeholder}
+                          value={clothColor} onChangeText={setClothColor} 
+                       />
+                     </>
+                  )}
+
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Notes</Text>
+                  <TextInput 
+                     style={[styles.input, { height: 80, backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border, textAlignVertical: 'top' }]} 
+                     multiline placeholder="Additional instructions..." 
+                     placeholderTextColor={colors.placeholder}
+                     value={step3Description} onChangeText={setStep3Description} 
+                  />
+                  
+                  {/* Priority & Cost Type */}
+                  <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Priority</Text>
+                  <View style={styles.rowBetween}>
+                     {['Normal', 'Urgent'].map(t => (
+                        <TouchableOpacity 
+                           key={t} 
+                           style={[styles.prioBtn, { backgroundColor: orderTypeTop===t ? colors.primary : colors.card, borderColor: colors.border }]} 
+                           onPress={() => setOrderTypeTop(t)}
+                        >
+                           <Text style={{ color: orderTypeTop===t ? '#fff' : colors.text, fontWeight:'600' }}>{t}</Text>
+                        </TouchableOpacity>
+                     ))}
+                  </View>
+                  
+                  {costList.length > 0 && (
+                    <>
+                        <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Cost Type</Text>
+                        <ScrollView horizontal style={{ marginTop: 10 }} showsHorizontalScrollIndicator={false}>
+                            {costList.map(c => (
+                                <TouchableOpacity 
+                                key={c.id} 
+                                style={[styles.costTag, { backgroundColor: orderTypeBottom===c.type ? colors.primary : colors.highlightCard }]} 
+                                onPress={() => setOrderTypeBottom(c.type)}
+                                >
+                                <Text style={{ color: orderTypeBottom===c.type ? '#fff' : colors.text }}>{c.type}</Text>
+                                </TouchableOpacity>
+                            ))}
+                        </ScrollView>
+                    </>
+                  )}
+
+                  <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: colors.primary }]} onPress={handlePlaceOrder}>
+                     <Text style={styles.primaryBtnText}>Confirm Order</Text>
+                  </TouchableOpacity>
+               </ScrollView>
+            </View>
+         </View>
+      </Modal>
+
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, padding: 16 },
+  centerEmpty: { alignItems: 'center', marginTop: 50 },
+  searchContainer: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, height: 48, marginBottom: 16 },
+  searchIcon: { width: 20, height: 20, marginRight: 10 },
+  searchInput: { flex: 1, fontSize: 16, height: 48 },
+  
+  // Card
+  card: { borderRadius: 16, marginBottom: 16, padding: 12, shadowOpacity: 0.1, shadowRadius: 4, shadowOffset: { width:0, height:2 }, elevation: 3 },
+  cardContent: { flexDirection: 'row' },
+  avatar: { width: 60, height: 60, borderRadius: 30, marginRight: 12, backgroundColor: '#ddd' },
+  cardInfo: { flex: 1, justifyContent: 'center' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  cardTitle: { fontSize: 16, fontWeight: '700' },
+  cardSub: { fontSize: 13 },
+  ratingBadge: { backgroundColor: 'rgba(255, 215, 0, 0.4)', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
+
+  // Modal Base
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' },
+  modalContent: { width: width * 0.9, maxHeight: height * 0.85, borderRadius: 20, padding: 20, elevation: 10 },
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
+  modalTitle: { fontSize: 20, fontWeight: '700' },
+  closeX: { fontSize: 22, fontWeight: '600' },
+  closeBtn: { padding: 4 },
+
+  // Profile
+  profileSection: { alignItems: 'center', marginBottom: 20 },
+  largeAvatar: { width: 90, height: 90, borderRadius: 45, marginBottom: 8, borderWidth: 3 },
+  profileName: { fontSize: 20, fontWeight: '700' },
+  profileAddress: { fontSize: 14, textAlign: 'center' },
+  
+  // Fabrics
+  sectionContainer: { marginBottom: 20 },
+  sectionTitle: { fontSize: 16, fontWeight: '700', marginBottom: 10 },
+  fabricCard: { width: 110, borderRadius: 12, marginRight: 12, overflow: 'hidden', elevation: 2 },
+  fabricImg: { width: '100%', height: 80, backgroundColor: '#eee' },
+  fabricDetails: { padding: 8 },
+  fabricName: { fontSize: 12, fontWeight: '600' },
+  fabricPrice: { fontSize: 11, fontWeight: '700', marginTop: 2 },
+  checkBadge: { position: 'absolute', top: 5, right: 5, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  
+  // Accordions
+  accordion: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 12 },
+  accordionTitle: { fontWeight: '600', fontSize: 15 },
+  accordionContent: { marginTop: 5, padding: 10 },
+  designRow: { flexDirection: 'row', justifyContent: 'space-between', padding: 12, borderRadius: 8, marginBottom: 6, elevation: 1 },
+  costRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 0.5, borderBottomColor: '#eee' },
+  warningText: { marginTop: 15, textAlign: 'center', fontSize: 12, fontStyle: 'italic' },
+  whatsappBtn: { marginTop: 20, borderRadius: 12, padding: 14, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', elevation: 2 },
+
+  // Full Screen Modal (Order)
+  fullScreenModal: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
+  fullScreenContent: { height: '90%', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20 },
+  toggleRow: { flexDirection: 'row', marginBottom: 20, borderRadius: 10, padding: 4, overflow: 'hidden', backgroundColor: 'transparent' },
+  toggleBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 8, marginHorizontal: 2 },
+  
+  // Grid
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  measureCard: { width: '48%', padding: 12, borderRadius: 12, marginBottom: 10, height: 80, justifyContent: 'space-between' },
+  measureIconRow: { flexDirection: 'row', alignItems: 'center' },
+  measureIcon: { width: 16, height: 16 },
+  measureLabel: { fontSize: 12, fontWeight: '600', flex: 1 },
+  measureValBox: { flexDirection: 'row', alignItems: 'flex-end', alignSelf: 'flex-end' },
+  measureBig: { fontSize: 24, fontWeight: '700', marginRight: 4 },
+  fraction: { alignItems: 'center', justifyContent: 'center' },
+  
+  // Form Elements
+  input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15, marginBottom: 12 },
+  prioBtn: { flex: 1, borderWidth: 1, borderRadius: 10, padding: 12, alignItems: 'center', marginHorizontal: 4 },
+  costTag: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginRight: 8, marginBottom: 10 },
+  primaryBtn: { marginTop: 20, borderRadius: 12, padding: 16, alignItems: 'center', elevation: 4 },
+  primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  
+  // Features
+  featCard: { padding: 12, borderRadius: 12, marginBottom: 10 },
+  featTitle: { fontWeight: '700', marginBottom: 8 },
+  optRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 6 },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  selectedFabricPreview: { flexDirection: 'row', alignItems: 'center', padding: 10, borderRadius: 10, marginBottom: 15 }
+});

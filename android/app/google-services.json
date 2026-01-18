@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "524572009968",
+    "firebase_url": "https://tailorstitchingapp-9b03d-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "tailorstitchingapp-9b03d",
+    "storage_bucket": "tailorstitchingapp-9b03d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:524572009968:android:b2a3d27cc285a399b36935",
+        "android_client_info": {
+          "package_name": "com.tailorstitchingapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBGCMBqpDvxC1hmtwjFRd5_7AX-n2uYRlM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

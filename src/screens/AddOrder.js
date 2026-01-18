@@ -1,0 +1,876 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Image,
+  Modal,
+  FlatList,
+  SafeAreaView,
+  StatusBar,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Dimensions,
+} from 'react-native';
+import { getApp } from '@react-native-firebase/app';
+import {
+  getFirestore,
+  collection,
+  doc,
+  setDoc,
+  getDocFromCache,
+  getDocFromServer,
+  getDocsFromCache,
+  getDocsFromServer,
+  updateDoc,
+  getDoc,
+} from '@react-native-firebase/firestore';
+import { useFocusEffect } from '@react-navigation/native';
+import { getUserSession } from '../Components/getUserSession';
+import normalizePhone from '../Components/normalizePhone';
+import formatDateTime from '../Components/formateDateTime';
+import AppIcons from '../Components/AppIcons';
+import SendPushNotification from '../Components/SendPushNotification';
+import uploadImageToSupabase from '../Supabase/uploadImageToSupabase';
+import { useTheme } from '../ContextAPI/ThemeProvider';
+
+const { width } = Dimensions.get('window');
+
+// --- LOGGER ---
+const Logger = {
+  info: (msg, data) => console.log(`[INFO] ${msg}`, data || ''),
+  error: (msg, error) => console.error(`[ERROR] ${msg}`, error || ''),
+};
+
+// --- ICONS MAPPING ---
+const iconList = [
+  { name: 'no' }, { name: 'ben' }, { name: 'chest' }, { name: 'col' },
+  { name: 'cuff' }, { name: 'dsp' }, { name: 'fp' }, { name: 'hben' },
+  { name: 'hem' }, { name: 'lo' }, { name: 'len' }, { name: 'loos' },
+  { name: 'neck' }, { name: 'pat' }, { name: 'rd' }, { name: 'shal' },
+  { name: 'shp' }, { name: 'sh' }, { name: 'srs' }, { name: 'ss' },
+  { name: 'sp' }, { name: 'slv' }, { name: 'sd' }, { name: 'i1' },
+  { name: 'i2' }, { name: 'i3' }, { name: 'i4' }, { name: 'i5' },
+  { name: 'i6' }, { name: 'i7' }, { name: 'i8' }, { name: 'i9' },
+  { name: 'i10' }, { name: 'i11' }, { name: 'i12' }, { name: 'i13' },
+  { name: 'i14' }, { name: 'i15' }, { name: 'i16' }, { name: 'i17' },
+  { name: 'i18' }, { name: 'i19' }, { name: 'i20' }, { name: 'i21' },
+  { name: 'i22' }, { name: 'i23' },
+];
+
+// --- CUSTOM MODAL FOR FEEDBACK ---
+const FeedbackModal = ({ visible, title, message, type, onClose, onConfirm }) => {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+  const bgColor = isDark ? '#1E1E1E' : '#FFFFFF';
+  const textColor = isDark ? '#FFFFFF' : '#1A1A1A';
+
+  if (!visible) return null;
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <View style={[styles.modalContainer, { backgroundColor: bgColor }]}>
+          <Text style={[styles.modalTitle, { color: type === 'error' ? '#FF3B30' : textColor }]}>
+            {title}
+          </Text>
+          <Text style={[styles.modalMessage, { color: isDark ? '#A1A1A1' : '#6E7A8A' }]}>
+            {message}
+          </Text>
+          <View style={styles.modalBtnRow}>
+            {onConfirm ? (
+              <>
+                <TouchableOpacity style={[styles.secondaryBtn, { marginRight: 10 }]} onPress={onClose}>
+                  <Text style={styles.secondaryBtnText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.primaryBtn} onPress={onConfirm}>
+                  <Text style={styles.primaryBtnText}>Confirm</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <TouchableOpacity style={styles.primaryBtn} onPress={onClose}>
+                <Text style={styles.primaryBtnText}>OK</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const AddOrder = ({ navigation, route }) => {
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+
+  // --- THEME COLORS --- //
+  const colors = {
+    background: isDark ? '#121212' : '#F2F6F9',
+    card: isDark ? '#1E1E1E' : '#FFFFFF',
+    text: isDark ? '#FFFFFF' : '#1A1A1A',
+    subText: isDark ? '#A1A1A1' : '#6E7A8A',
+    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
+    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
+    placeholder: isDark ? '#666666' : '#9CA3AF',
+    border: isDark ? '#333333' : '#E5E7EB',
+    divider: isDark ? '#333333' : '#F0F0F0',
+    primary: '#007AFF',
+    danger: '#FF3B30',
+    success: '#34C759',
+    highlight: isDark ? '#1A2A3A' : '#E0F7FF',
+  };
+
+  // --- STATE --- //
+  const [loading, setLoading] = useState(false);
+  const [image, setImage] = useState('');
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [errors, setErrors] = useState({});
+  
+  // Measurements & Features
+  const [measurementFields, setMeasurementFields] = useState([]);
+  const [step2Items, setStep2Items] = useState([]);
+  const [step2Options, setStep2Options] = useState({});
+  
+  // Order Specifics
+  const [clothType, setClothType] = useState('');
+  const [clothColor, setClothColor] = useState('');
+  const [additionalInstructions, setAdditionalInstructions] = useState('');
+  const [orderTypeTop, setOrderTypeTop] = useState('Normal');
+  const [orderTypeBottom, setOrderTypeBottom] = useState(null);
+  const [costList, setCostList] = useState([]);
+  
+  // Design Template
+  const [designTypeName, setDesignTypeName] = useState('Select Design');
+  const [designTypeData, setDesignTypeData] = useState([]);
+  const [showDesignModal, setShowDesignModal] = useState(false);
+  
+  // Multiple Items State
+  const [orderItems, setOrderItems] = useState([]);
+  
+  // UI Toggles
+  const [expandStep1, setExpandStep1] = useState(true);
+  const [expandStep2, setExpandStep2] = useState(false);
+  const [expandStep3, setExpandStep3] = useState(false);
+  
+  // Edit Mode
+  const [isUpdate, setIsUpdate] = useState(false);
+  const [orderId4Update, setOrderID4Update] = useState(null);
+  
+  // Feedback
+  const [feedback, setFeedback] = useState({ visible: false, title: '', message: '', type: 'info', onConfirm: null });
+
+  const fromCustomerScreen = route?.params?.fromCustomerScreen;
+
+  // --- HELPERS: DATA FETCHING --- //
+  const getDocSmart = async (docRef) => {
+    try {
+      return await getDocFromCache(docRef);
+    } catch (e) {
+      return await getDocFromServer(docRef);
+    }
+  };
+
+  const getDocsSmart = async (queryRef) => {
+    try {
+      return await getDocsFromCache(queryRef);
+    } catch (e) {
+      return await getDocsFromServer(queryRef);
+    }
+  };
+
+  // --- INITIALIZATION --- //
+  useFocusEffect(
+    useCallback(() => {
+      const init = async () => {
+        await fetchCostList();
+        await fetchTemplates();
+      };
+      init();
+      return () => {
+        // Cleanup on unmount/blur if needed
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    if (route?.params?.customer) {
+      loadCustomerData(route.params.customer);
+    } else if (route?.params?.orderDetails) {
+      loadOrderForUpdate(route.params.orderDetails);
+    }
+  }, [route?.params]);
+
+  const fetchCostList = async () => {
+    try {
+      const session = await getUserSession();
+      const uniquePhone = session?.phone;
+      if (!uniquePhone) return;
+      
+      const app = getApp();
+      const db = getFirestore(app);
+      const colRef = collection(db, 'UsersData', uniquePhone, 'CostList');
+      const snapshot = await getDocsSmart(colRef);
+      
+      const costs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      setCostList(costs);
+      if (costs.length > 0 && !orderTypeBottom) setOrderTypeBottom(costs[0].type);
+    } catch (e) {
+      Logger.error('Fetch CostList', e);
+    }
+  };
+
+  const fetchTemplates = async () => {
+    try {
+      const session = await getUserSession();
+      const uniquePhone = session?.phone;
+      const app = getApp();
+      const db = getFirestore(app);
+      const templatesRef = collection(db, 'UsersData', uniquePhone, 'TemplatesData');
+      const snapshot = await getDocsSmart(templatesRef);
+      const templates = snapshot.docs.map(d => ({ name: d.id, ...d.data() }));
+      setDesignTypeData(templates);
+    } catch (e) {
+      Logger.error('Fetch Templates', e);
+    }
+  };
+
+  const loadCustomerData = (c) => {
+    setName(c.name || '');
+    setPhone(normalizePhone(c.phone || ''));
+    setAddress(c.address || '');
+    setImage(c.image || '');
+    
+    if (c.designs && c.designs.length > 0) {
+      const firstDesign = c.designs[0];
+      setDesignTypeName(firstDesign.designType);
+      loadDesignSchema(firstDesign);
+    }
+  };
+
+  const loadOrderForUpdate = (data) => {
+    setIsUpdate(true);
+    setName(data.name || '');
+    setPhone(data.phone || '');
+    setAddress(data.address || '');
+    setImage(data.image || '');
+    setOrderID4Update(data.order.id);
+    
+    const order = data.order;
+    setClothColor(order.color || '');
+    setClothType(order.clothType || '');
+    setOrderTypeTop(order.orderType || 'Normal');
+    setOrderTypeBottom(order.orderTypeBottom || null);
+    setAdditionalInstructions(order.additionalInstructions || '');
+    
+    if (order.design) {
+      setDesignTypeName(order.design.designType || 'Custom');
+      loadDesignSchema(order.design, true);
+    }
+  };
+
+  const loadDesignSchema = (designData, isEdit = false) => {
+    // Measurements
+    if (Array.isArray(designData.measurements)) {
+      const fields = designData.measurements.map(m => ({
+        placeholder: m.fieldName || '',
+        image: iconList.find(icon => icon.name === m.iconName) || iconList[0],
+        x: m.x || '',
+        y: m.y || '',
+        z: m.z || '',
+      }));
+      setMeasurementFields(fields);
+    }
+
+    // Garment Features
+    if (Array.isArray(designData.garmentFeatures)) {
+      let items = [];
+      let optionsMap = {};
+      
+      designData.garmentFeatures.forEach(section => {
+        items.push({ type: 'section', label: section.section });
+        (section.options || []).forEach((opt, idx) => {
+          const key = `option_${section.section}_${idx}`;
+          items.push({
+            type: 'option',
+            label: opt.name,
+            key,
+            image: iconList.find(icon => icon.name === opt.iconName) || iconList[0],
+          });
+          // If loading existing data, check selection
+          if (section.option && section.option.name === opt.name) {
+            optionsMap[section.section] = key;
+          }
+        });
+      });
+      setStep2Items(items);
+      if (isEdit || Object.keys(optionsMap).length > 0) {
+        setStep2Options(optionsMap);
+      }
+    }
+  };
+
+  // --- ACTIONS --- //
+  const handleDesignSelection = async (designName) => {
+    setDesignTypeName(designName);
+    setShowDesignModal(false);
+    
+    // Logic: Try to find user's saved design first, else template
+    // Simplified for performance: Just check local templates first
+    const foundTemplate = designTypeData.find(t => t.name === designName);
+    if (foundTemplate) {
+      loadDesignSchema(foundTemplate);
+    } else {
+       // If not in templates, maybe check server (omitted for speed unless necessary)
+       showFeedback('Info', 'Template loaded from basic config.', 'info');
+    }
+  };
+
+  const pickImage = async () => {
+    if (!phone) {
+      showFeedback('Phone Required', 'Please enter a phone number first.', 'error');
+      return;
+    }
+    try {
+      const result = await uploadImageToSupabase(phone, 'CustomerImages');
+      if (result?.publicUrl) setImage(result.publicUrl);
+    } catch (e) {
+      showFeedback('Error', 'Image upload failed', 'error');
+    }
+  };
+
+  const validateForm = () => {
+    const newErrors = {};
+    if (!name.trim()) newErrors.name = 'Name is required';
+    if (!phone.trim()) newErrors.phone = 'Phone is required';
+    if (!address.trim()) newErrors.address = 'Address is required';
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const extractDesignData = () => {
+    // Measurements
+    const measurementRows = measurementFields.map(row => ({
+      fieldName: row.placeholder,
+      iconName: row.image?.name || '',
+      x: row.x || '',
+      y: row.y || '',
+      z: row.z || '',
+    }));
+
+    // Garment Features
+    const sectionOptions = {};
+    let currentSection = null;
+    step2Items.forEach(item => {
+      if (item.type === 'section') {
+        currentSection = item.label;
+        sectionOptions[currentSection] = [];
+      } else if (item.type === 'option' && currentSection) {
+        sectionOptions[currentSection].push(item);
+      }
+    });
+
+    const garmentFeatures = Object.entries(step2Options).map(([section, selectedKey]) => {
+      const options = sectionOptions[section] || [];
+      const selectedOption = options.find(opt => opt.key === selectedKey);
+      return selectedOption ? {
+        section,
+        option: { name: selectedOption.label, iconName: selectedOption.image?.name || '' },
+        options: options.map(opt => ({ name: opt.label, iconName: opt.image?.name || '' })),
+      } : null;
+    }).filter(Boolean);
+
+    return { measurements: measurementRows, garmentFeatures };
+  };
+
+  const handleAddAnotherItem = () => {
+    if (!validateForm()) return;
+    
+    const designData = extractDesignData();
+    if (designData.garmentFeatures.length === 0) {
+        showFeedback('Validation', 'Please select at least one garment feature.', 'error');
+        return;
+    }
+
+    const newItem = {
+      designType: designTypeName,
+      orderType: orderTypeTop,
+      orderTypeBottom: orderTypeBottom,
+      color: clothColor,
+      clothType,
+      additionalInstructions,
+      measurements: measurementFields,
+      garmentFeatures: designData.garmentFeatures,
+    };
+
+    setOrderItems([...orderItems, newItem]);
+    
+    // Reset Fields
+    setClothType('');
+    setClothColor('');
+    setAdditionalInstructions('');
+    setMeasurementFields([]);
+    setStep2Items([]);
+    setStep2Options({});
+    setDesignTypeName('Select Design');
+    
+    showFeedback('Success', 'Item added to cart. You can add more or place the order.', 'success');
+  };
+
+  const handlePlaceOrUpdateOrder = async () => {
+    if (!validateForm()) return;
+    setLoading(true);
+    try {
+      const session = await getUserSession();
+      const tailorPhone = session?.phone;
+      if (!tailorPhone) throw new Error('No Session');
+
+      const customerPhone = normalizePhone(phone);
+      const app = getApp();
+      const db = getFirestore(app);
+
+      // 1. Ensure Customer Exists
+      const customerRef = doc(db, 'UsersData', tailorPhone, 'Customers', customerPhone);
+      const customerSnap = await getDocSmart(customerRef);
+      if (!customerSnap.exists()) {
+        await setDoc(customerRef, { name, phone, address, image });
+      }
+
+      // 2. Prepare Current Item
+      const currentDesignData = extractDesignData();
+      const currentItem = {
+        id: orderId4Update || Math.random().toString(36).substring(2, 15),
+        orderType: orderTypeTop,
+        orderTypeBottom: orderTypeBottom,
+        color: clothColor,
+        clothType,
+        additionalInstructions,
+        design: {
+           designType: designTypeName,
+           ...currentDesignData
+        },
+        Status: 'pending',
+        orderAt: formatDateTime(),
+        completeAt: 0,
+        AmountStatus: { Paid: 0, unPaid: 0 },
+      };
+
+      // 3. Combine with previously added items (if any)
+      // Note: If updating, we only update the specific item, we don't merge with new "Add Another" items usually
+      let finalOrders = [];
+
+      if (isUpdate) {
+         // Fetch existing orders to replace the specific one
+         const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
+         const orderSnap = await getDoc(orderRef);
+         if (orderSnap.exists()) {
+             const existingOrders = orderSnap.data().orders || [];
+             finalOrders = existingOrders.map(o => o.id === orderId4Update ? currentItem : o);
+         } else {
+             finalOrders = [currentItem];
+         }
+      } else {
+         // Create list from 'orderItems' + current form state if valid
+         // If user filled form but didn't click 'Add Another', include it.
+         const pendingItems = orderItems.map(item => ({
+             id: Math.random().toString(36).substring(2, 15),
+             orderType: item.orderType,
+             orderTypeBottom: item.orderTypeBottom,
+             color: item.color,
+             clothType: item.clothType,
+             additionalInstructions: item.additionalInstructions,
+             design: {
+                designType: item.designType,
+                measurements: item.measurements.map(m => ({
+                    fieldName: m.placeholder, iconName: m.image?.name || '', x: m.x, y: m.y, z: m.z
+                })),
+                garmentFeatures: item.garmentFeatures // already formatted
+             },
+             Status: 'pending',
+             orderAt: formatDateTime(),
+             completeAt: 0,
+             AmountStatus: { Paid: 0, unPaid: 0 },
+         }));
+         
+         // Only add current form if measurements exist
+         if (measurementFields.length > 0) {
+             pendingItems.push(currentItem);
+         }
+         
+         if (pendingItems.length === 0) {
+             showFeedback('Error', 'No items to place order.', 'error');
+             setLoading(false);
+             return;
+         }
+         
+         // Fetch existing to append or create new
+         const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
+         const orderSnap = await getDocSmart(orderRef);
+         const prevOrders = orderSnap.exists() ? (orderSnap.data().orders || []) : [];
+         finalOrders = [...prevOrders, ...pendingItems];
+      }
+
+      // 4. Save to PlaceOrders
+      const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
+      await setDoc(orderRef, {
+        name, phone, address, image,
+        orders: finalOrders,
+        orderDate: formatDateTime(),
+      }, { merge: true });
+
+      // 5. Save Design Preferences for future usage
+      // We save the design of the current item to the customer's designs collection
+      const designRef = doc(db, 'UsersData', tailorPhone, 'Customers', customerPhone, 'Designs', designTypeName);
+      await setDoc(designRef, currentDesignData, { merge: true });
+
+      // 6. Notify & Exit
+      SendPushNotification(phone, 'Tailor App', isUpdate ? 'Order Updated' : 'Order Placed', { type: 'message' });
+      showFeedback('Success', isUpdate ? 'Order Updated Successfully!' : 'Order Placed Successfully!', 'success');
+      setTimeout(() => navigation.navigate('Pending'), 1500);
+
+    } catch (e) {
+      Logger.error('Place Order Error', e);
+      showFeedback('Error', 'Failed to place order.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const showFeedback = (title, message, type, onConfirm = null) => {
+    setFeedback({ visible: true, title, message, type, onConfirm });
+  };
+
+  // --- RENDERERS --- //
+  const renderMeasurementInput = (input, idx) => (
+    <View key={idx} style={[styles.mBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View style={styles.mIconContainer}>
+        <AppIcons name={input.image?.name} style={styles.mIcon} />
+        <Text numberOfLines={1} style={[styles.mLabel, { color: colors.subText }]}>{input.placeholder}</Text>
+      </View>
+      <View style={styles.mInputGroup}>
+         <TextInput
+           style={[styles.mInputMain, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
+           placeholder="00"
+           placeholderTextColor={colors.placeholder}
+           keyboardType="number-pad"
+           maxLength={2}
+           value={input.x}
+           onChangeText={(v) => {
+              const updated = [...measurementFields];
+              updated[idx].x = v.replace(/[^0-9]/g, '');
+              setMeasurementFields(updated);
+           }}
+         />
+         <View style={styles.mInputStack}>
+            <TextInput
+              style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
+              keyboardType="number-pad"
+              maxLength={1}
+              value={input.y}
+              onChangeText={(v) => {
+                const updated = [...measurementFields];
+                updated[idx].y = v.replace(/[^0-9]/g, '');
+                setMeasurementFields(updated);
+              }}
+            />
+            <View style={[styles.mDivider, { backgroundColor: colors.text }]} />
+            <TextInput
+              style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
+              keyboardType="number-pad"
+              maxLength={1}
+              value={input.z}
+              onChangeText={(v) => {
+                const updated = [...measurementFields];
+                updated[idx].z = v.replace(/[^0-9]/g, '');
+                setMeasurementFields(updated);
+              }}
+            />
+         </View>
+      </View>
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
+      
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          
+          {/* CUSTOMER CARD */}
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Customer Details</Text>
+            <View style={styles.row}>
+               <View style={styles.flex1}>
+                 <Text style={[styles.label, { color: colors.text }]}>Name</Text>
+                 <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: errors.name ? colors.danger : colors.border, color: colors.text }]}
+                    value={name}
+                    onChangeText={setName}
+                    placeholder="Enter Name"
+                    placeholderTextColor={colors.placeholder}
+                 />
+                 <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Phone</Text>
+                 <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: errors.phone ? colors.danger : colors.border, color: colors.text }]}
+                    value={phone}
+                    onChangeText={setPhone}
+                    placeholder="03XXXXXXXXX"
+                    placeholderTextColor={colors.placeholder}
+                    keyboardType="phone-pad"
+                    editable={!isUpdate}
+                 />
+                 {errors.phone && <Text style={styles.errorText}>{errors.phone}</Text>}
+               </View>
+               
+               <TouchableOpacity onPress={pickImage} style={[styles.imagePicker, { backgroundColor: colors.highlight, borderColor: errors.image ? colors.danger : colors.border }]}>
+                  {image ? <Image source={{ uri: image }} style={styles.avatarImg} /> : <Text style={{ fontSize: 24, color: colors.subText }}>📷</Text>}
+               </TouchableOpacity>
+            </View>
+            
+            <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Address</Text>
+            <TextInput
+              style={[styles.textArea, { backgroundColor: colors.inputBg, borderColor: errors.address ? colors.danger : colors.border, color: colors.text }]}
+              value={address}
+              onChangeText={setAddress}
+              placeholder="Enter full address"
+              placeholderTextColor={colors.placeholder}
+              multiline
+            />
+          </View>
+
+          {/* ORDER CARD */}
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.cardHeaderRow}>
+               <Text style={[styles.cardTitle, { color: colors.text }]}>Order Details</Text>
+               <TouchableOpacity onPress={() => setShowDesignModal(true)} style={[styles.designBadge, { backgroundColor: colors.highlight }]}>
+                  <Text style={[styles.designText, { color: colors.primary }]}>{designTypeName} ✎</Text>
+               </TouchableOpacity>
+            </View>
+
+            {/* Measurements */}
+            <TouchableOpacity onPress={() => setExpandStep1(!expandStep1)} style={[styles.sectionToggle, { borderBottomColor: colors.divider }]}>
+               <Text style={[styles.sectionTitle, { color: colors.text }]}>Measurements</Text>
+               <Text style={{ color: colors.subText }}>{expandStep1 ? '▲' : '▼'}</Text>
+            </TouchableOpacity>
+            {expandStep1 && (
+               <View style={styles.gridContainer}>
+                 {measurementFields.map(renderMeasurementInput)}
+               </View>
+            )}
+
+            {/* Garment Features */}
+            <TouchableOpacity onPress={() => setExpandStep2(!expandStep2)} style={[styles.sectionToggle, { borderBottomColor: colors.divider, marginTop: 10 }]}>
+               <Text style={[styles.sectionTitle, { color: colors.text }]}>Garment Features</Text>
+               <Text style={{ color: colors.subText }}>{expandStep2 ? '▲' : '▼'}</Text>
+            </TouchableOpacity>
+            {expandStep2 && (
+              <View style={styles.featuresContainer}>
+                {(() => {
+                   let currentSection = null;
+                   return step2Items.map((item, idx) => {
+                     if (item.type === 'section') {
+                       currentSection = item.label;
+                       return <Text key={idx} style={[styles.featureSectionTitle, { color: colors.text }]}>{item.label}</Text>;
+                     }
+                     if (item.type === 'option') {
+                       const isSelected = step2Options[currentSection] === item.key;
+                       return (
+                         <TouchableOpacity 
+                            key={idx} 
+                            onPress={() => setStep2Options(p => ({ ...p, [currentSection]: item.key }))}
+                            style={[styles.featureRow, { backgroundColor: colors.inputBg, borderColor: isSelected ? colors.primary : colors.border }]}
+                         >
+                            <View style={styles.rowCenter}>
+                               {item.image && <AppIcons name={item.image.name} style={styles.featureIcon} />}
+                               <Text style={{ color: colors.text, marginLeft: 10 }}>{item.label}</Text>
+                            </View>
+                            {isSelected && <Text style={{ color: colors.primary, fontWeight: 'bold' }}>✓</Text>}
+                         </TouchableOpacity>
+                       );
+                     }
+                     return null;
+                   });
+                })()}
+              </View>
+            )}
+
+            {/* Additional Info */}
+            <TouchableOpacity onPress={() => setExpandStep3(!expandStep3)} style={[styles.sectionToggle, { borderBottomColor: colors.divider, marginTop: 10 }]}>
+               <Text style={[styles.sectionTitle, { color: colors.text }]}>Additional Info</Text>
+               <Text style={{ color: colors.subText }}>{expandStep3 ? '▲' : '▼'}</Text>
+            </TouchableOpacity>
+            {expandStep3 && (
+              <View style={{ marginTop: 12 }}>
+                 <View style={styles.row}>
+                   <View style={styles.flex1}>
+                     <Text style={[styles.label, { color: colors.text }]}>Cloth Type</Text>
+                     <TextInput 
+                       style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                       value={clothType} onChangeText={setClothType} placeholder="Cotton, etc."
+                       placeholderTextColor={colors.placeholder}
+                     />
+                   </View>
+                   <View style={styles.flex1}>
+                     <Text style={[styles.label, { color: colors.text }]}>Color</Text>
+                     <TextInput 
+                       style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                       value={clothColor} onChangeText={setClothColor} placeholder="Blue, etc."
+                       placeholderTextColor={colors.placeholder}
+                     />
+                   </View>
+                 </View>
+
+                 <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Instructions</Text>
+                 <TextInput 
+                   style={[styles.textArea, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text, height: 60 }]}
+                   value={additionalInstructions} onChangeText={setAdditionalInstructions} placeholder="Additional notes..."
+                   placeholderTextColor={colors.placeholder} multiline
+                 />
+
+                 {!fromCustomerScreen && (
+                   <>
+                     <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Priority</Text>
+                     <View style={styles.row}>
+                        {['Normal', 'Urgent'].map(t => (
+                          <TouchableOpacity key={t} 
+                            onPress={() => setOrderTypeTop(t)}
+                            style={[styles.typeBtn, { 
+                              backgroundColor: orderTypeTop === t ? colors.primary : colors.inputBg,
+                              borderColor: orderTypeTop === t ? colors.primary : colors.border
+                            }]}
+                          >
+                            <Text style={{ color: orderTypeTop === t ? '#FFF' : colors.text, fontWeight: '600' }}>{t}</Text>
+                          </TouchableOpacity>
+                        ))}
+                     </View>
+
+                     <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Cost Type</Text>
+                     <View style={[styles.row, { flexWrap: 'wrap' }]}>
+                        {costList.map(c => (
+                          <TouchableOpacity key={c.id} 
+                            onPress={() => setOrderTypeBottom(c.type)}
+                            style={[styles.typeBtn, { 
+                              width: '30%', marginBottom: 8,
+                              backgroundColor: orderTypeBottom === c.type ? colors.primary : colors.inputBg,
+                              borderColor: orderTypeBottom === c.type ? colors.primary : colors.border
+                            }]}
+                          >
+                            <Text style={{ color: orderTypeBottom === c.type ? '#FFF' : colors.text, fontSize: 12 }} numberOfLines={1}>{c.type}</Text>
+                          </TouchableOpacity>
+                        ))}
+                     </View>
+                   </>
+                 )}
+              </View>
+            )}
+            
+            {/* ACTIONS */}
+            <View style={styles.actionRow}>
+               {!isUpdate && !fromCustomerScreen && (
+                 <TouchableOpacity style={[styles.secondaryBtn, { flex: 1, marginRight: 10, borderColor: colors.primary, borderWidth: 1 }]} onPress={handleAddAnotherItem}>
+                    <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>Add Another Item</Text>
+                 </TouchableOpacity>
+               )}
+               
+               <TouchableOpacity style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]} onPress={handlePlaceOrUpdateOrder} disabled={loading}>
+                  {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryBtnText}>{isUpdate ? 'Update Order' : 'Place Order'}</Text>}
+               </TouchableOpacity>
+            </View>
+
+          </View>
+
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* --- DESIGN MODAL --- */}
+      <Modal visible={showDesignModal} transparent animationType="fade" onRequestClose={() => setShowDesignModal(false)}>
+        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowDesignModal(false)}>
+           <View style={[styles.modalContainer, { backgroundColor: colors.modalBg }]}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Select Design</Text>
+              <FlatList
+                data={designTypeData}
+                keyExtractor={(item) => item.name}
+                renderItem={({ item }) => (
+                   <TouchableOpacity 
+                     style={[styles.modalItem, { borderBottomColor: colors.divider }]}
+                     onPress={() => handleDesignSelection(item.name)}
+                   >
+                     <Text style={{ color: colors.text, fontSize: 16 }}>{item.name}</Text>
+                   </TouchableOpacity>
+                )}
+              />
+           </View>
+        </TouchableOpacity>
+      </Modal>
+
+      <FeedbackModal 
+        visible={feedback.visible} 
+        title={feedback.title} 
+        message={feedback.message} 
+        type={feedback.type} 
+        onConfirm={feedback.onConfirm}
+        onClose={() => setFeedback({ ...feedback, visible: false })}
+      />
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 40 },
+  card: { borderRadius: 12, padding: 16, marginBottom: 16, borderWidth: 1, elevation: 2 },
+  cardTitle: { fontSize: 18, fontWeight: '700', marginBottom: 12 },
+  cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  row: { flexDirection: 'row', gap: 16 },
+  flex1: { flex: 1 },
+  label: { fontSize: 13, fontWeight: '600', marginBottom: 6 },
+  input: { height: 44, borderRadius: 8, borderWidth: 1, paddingHorizontal: 12, fontSize: 15, marginBottom: 4 },
+  textArea: { height: 80, borderRadius: 8, borderWidth: 1, padding: 12, fontSize: 15, textAlignVertical: 'top' },
+  imagePicker: { width: 90, height: 90, borderRadius: 45, borderWidth: 1, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
+  avatarImg: { width: '100%', height: '100%', resizeMode: 'cover' },
+  errorText: { color: '#FF3B30', fontSize: 12, marginTop: 2 },
+  
+  gridContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  mBox: { width: '48%', borderRadius: 8, borderWidth: 1, padding: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  mIconContainer: { alignItems: 'center', width: 40 },
+  mIcon: { width: 24, height: 24, marginBottom: 4, opacity: 0.6 },
+  mLabel: { fontSize: 10, textAlign: 'center' },
+  mInputGroup: { flex: 1, flexDirection: 'row', gap: 4 },
+  mInputMain: { flex: 1, height: 40, borderRadius: 6, borderWidth: 1, textAlign: 'center', fontSize: 16, fontWeight: 'bold' },
+  mInputStack: { width: 30, alignItems: 'center', justifyContent: 'center' },
+  mInputSmall: { width: '100%', height: 18, borderRadius: 4, borderWidth: 1, textAlign: 'center', fontSize: 10 },
+  mDivider: { width: 20, height: 1, marginVertical: 1 },
+  
+  sectionToggle: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 12, borderBottomWidth: 1 },
+  sectionTitle: { fontSize: 16, fontWeight: '600' },
+  featuresContainer: { marginTop: 8 },
+  featureSectionTitle: { fontSize: 14, fontWeight: 'bold', marginTop: 12, marginBottom: 8 },
+  featureRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10, borderRadius: 8, borderWidth: 1, marginBottom: 6 },
+  featureIcon: { width: 30, height: 30, resizeMode: 'contain' },
+  rowCenter: { flexDirection: 'row', alignItems: 'center' },
+  designBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  designText: { fontSize: 12, fontWeight: '600' },
+  
+  typeBtn: { flex: 1, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 8, borderWidth: 1, marginHorizontal: 2 },
+  
+  actionRow: { flexDirection: 'row', marginTop: 24, gap: 10 },
+  primaryBtn: { height: 50, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  primaryBtnText: { color: '#FFF', fontSize: 16, fontWeight: 'bold' },
+  secondaryBtn: { height: 50, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  secondaryBtnText: { fontSize: 16, fontWeight: 'bold' },
+  
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  modalContainer: { width: '100%', maxWidth: 400, borderRadius: 16, padding: 20, elevation: 5 },
+  modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 8 },
+  modalMessage: { fontSize: 16, marginBottom: 20 },
+  modalItem: { paddingVertical: 14, borderBottomWidth: 1 },
+  modalBtnRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10 },
+});
+
+export default AddOrder;
