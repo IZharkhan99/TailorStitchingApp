@@ -36,19 +36,21 @@ export default function EditProfile({ navigation }) {
 
   // Unified Color Palette based on Reference
   const colors = useMemo(() => ({
-    background: isDark ? '#121212' : '#F2F6F9',
+    background: isDark ? '#121212' : '#F8F9FA',
     card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
+    text: isDark ? '#FFFFFF' : '#111827',
+    subText: isDark ? '#A1A1A1' : '#6B7280',
+    inputBg: isDark ? '#2C2C2C' : '#FFFFFF',
     placeholder: isDark ? '#666666' : '#9CA3AF',
     border: isDark ? '#333333' : '#E5E7EB',
     primary: '#007AFF', // Professional Blue
+    primaryLight: isDark ? 'rgba(0, 122, 255, 0.2)' : 'rgba(0, 122, 255, 0.1)',
     danger: '#FF3B30',
     success: '#34C759',
     modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    shadow: isDark ? '#000000' : '#8898AA',
-    disabled: isDark ? '#333333' : '#E0E0E0',
+    shadow: isDark ? '#000000' : '#1F2937',
+    disabled: isDark ? '#252525' : '#F3F4F6',
+    disabledText: isDark ? '#555555' : '#9CA3AF',
   }), [isDark]);
 
   const [formState, setFormState] = useState({
@@ -60,6 +62,9 @@ export default function EditProfile({ navigation }) {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [modalData, setModalData] = useState({ visible: false, title: '', message: '', type: 'info' });
+  
+  // UI State for focus effects
+  const [focusedField, setFocusedField] = useState(null);
 
   useEffect(() => {
     fetchUserData();
@@ -204,97 +209,132 @@ export default function EditProfile({ navigation }) {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+       
 
           {/* Profile Image Section */}
-          <View style={styles.profileHeader}>
-            <TouchableOpacity
-              style={[styles.avatarContainer, { borderColor: colors.border }]}
-              onPress={handleImageUpload}
-              disabled={loading}
-            >
-              {loading ? (
-                <ActivityIndicator color={colors.primary} />
-              ) : (
-                <Image
-                  source={formState.image ? { uri: formState.image } : require('../Resource/profile_fill.png')}
-                  style={styles.avatar}
-                />
-              )}
-              <View style={[styles.editBadge, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
+          <View style={styles.profileSection}>
+            <View style={[styles.avatarWrapper, { shadowColor: colors.primary }]}>
+              <TouchableOpacity
+                style={[styles.avatarContainer, { borderColor: colors.card, backgroundColor: colors.card }]}
+                onPress={handleImageUpload}
+                disabled={loading}
+                activeOpacity={0.8}
+              >
+                {loading ? (
+                  <ActivityIndicator color={colors.primary} size="small" />
+                ) : (
+                  <Image
+                    source={formState.image ? { uri: formState.image } : require('../Resource/profile_fill.png')}
+                    style={styles.avatar}
+                  />
+                )}
+              </TouchableOpacity>
+              
+              <TouchableOpacity 
+                style={[styles.editBadge, { backgroundColor: colors.primary, borderColor: colors.card }]} 
+                onPress={handleImageUpload}
+                disabled={loading}
+              >
                 <Image
                   source={require('../Resource/edit.png')}
-                  style={[styles.editIcon, { tintColor: colors.primary }]}
+                  style={[styles.editIcon, { tintColor: '#FFFFFF' }]}
                 />
-              </View>
-            </TouchableOpacity>
-            <Text style={[styles.hintText, { color: colors.subText }]}>
-              {loading ? 'Uploading...' : 'Tap to change photo'}
-            </Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Form Fields */}
-          <View style={[styles.formContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
+          <View style={styles.formContainer}>
 
+            {/* Name Input */}
             <View style={styles.inputGroup}>
               <Text style={[styles.label, { color: colors.text }]}>Full Name</Text>
-              <TextInput
-                style={[styles.input, {
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.border,
-                  color: colors.text
-                }]}
-                value={formState.name}
-                onChangeText={(t) => setFormState(prev => ({ ...prev, name: t }))}
-                placeholder="Enter your full name"
-                placeholderTextColor={colors.placeholder}
-              />
+              <View style={[
+                styles.inputWrapper,
+                { 
+                  backgroundColor: colors.inputBg, 
+                  borderColor: focusedField === 'name' ? colors.primary : colors.border,
+                  shadowColor: colors.shadow
+                }
+              ]}>
+                <TextInput
+                  style={[styles.input, { color: colors.text }]}
+                  value={formState.name}
+                  onChangeText={(t) => setFormState(prev => ({ ...prev, name: t }))}
+                  placeholder="Enter your full name"
+                  placeholderTextColor={colors.placeholder}
+                  onFocus={() => setFocusedField('name')}
+                  onBlur={() => setFocusedField(null)}
+                />
+              </View>
             </View>
 
+            {/* Phone Input (Read Only) */}
             <View style={styles.inputGroup}>
               <Text style={[styles.label, { color: colors.text }]}>Phone Number</Text>
-              <TextInput
-                style={[styles.input, {
-                  backgroundColor: colors.disabled,
+              <View style={[
+                styles.inputWrapper,
+                { 
+                  backgroundColor: colors.disabled, 
                   borderColor: colors.border,
-                  color: colors.subText
-                }]}
-                value={formState.phone}
-                editable={false}
-              />
+                }
+              ]}>
+                <TextInput
+                  style={[styles.input, { color: colors.subText }]} // Muted text color
+                  value={formState.phone}
+                  editable={false}
+                />
+                <View style={styles.lockIconContainer}>
+                   <Text style={{fontSize: 12, color: colors.subText, fontWeight: '600'}}>LOCKED</Text>
+                </View>
+              </View>
+              <Text style={[styles.helperText, { color: colors.subText }]}>
+                Phone number cannot be changed.
+              </Text>
             </View>
 
+            {/* Address Input */}
             <View style={styles.inputGroup}>
               <Text style={[styles.label, { color: colors.text }]}>Address</Text>
-              <TextInput
-                style={[styles.input, {
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.border,
-                  color: colors.text,
-                  minHeight: 100,
-                  paddingTop: 12
-                }]}
-                value={formState.address}
-                onChangeText={(t) => setFormState(prev => ({ ...prev, address: t }))}
-                placeholder="Enter your full address"
-                placeholderTextColor={colors.placeholder}
-                multiline
-                textAlignVertical="top"
-              />
+              <View style={[
+                styles.inputWrapper,
+                { 
+                  backgroundColor: colors.inputBg, 
+                  borderColor: focusedField === 'address' ? colors.primary : colors.border,
+                  shadowColor: colors.shadow,
+                  minHeight: 120,
+                  alignItems: 'flex-start'
+                }
+              ]}>
+                <TextInput
+                  style={[styles.input, { color: colors.text, height: '100%', textAlignVertical: 'top', paddingTop: 12 }]}
+                  value={formState.address}
+                  onChangeText={(t) => setFormState(prev => ({ ...prev, address: t }))}
+                  placeholder="Enter your full address"
+                  placeholderTextColor={colors.placeholder}
+                  multiline
+                  onFocus={() => setFocusedField('address')}
+                  onBlur={() => setFocusedField(null)}
+                />
+              </View>
             </View>
 
           </View>
 
-          <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: colors.primary }]}
-            onPress={handleProfileUpdate}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.primaryButtonText}>Save Changes</Text>
-            )}
-          </TouchableOpacity>
+          <View style={styles.footer}>
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
+              onPress={handleProfileUpdate}
+              disabled={loading}
+              activeOpacity={0.8}
+            >
+              {loading ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.primaryButtonText}>Save Changes</Text>
+              )}
+            </TouchableOpacity>
+          </View>
 
         </ScrollView>
       </KeyboardAvoidingView>
@@ -308,6 +348,7 @@ export default function EditProfile({ navigation }) {
       >
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.modalIndicator, { backgroundColor: modalData.type === 'error' ? colors.danger : colors.primary }]} />
             <Text style={[styles.modalTitle, { color: colors.text }]}>
               {modalData.title}
             </Text>
@@ -316,10 +357,10 @@ export default function EditProfile({ navigation }) {
             </Text>
 
             <TouchableOpacity
-              style={[styles.modalButton, { backgroundColor: modalData.type === 'error' ? colors.danger : colors.primary }]}
+              style={[styles.modalButton, { backgroundColor: colors.disabled }]}
               onPress={closeModal}
             >
-              <Text style={styles.primaryButtonText}>OK</Text>
+              <Text style={[styles.modalButtonText, { color: colors.text }]}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -332,117 +373,152 @@ export default function EditProfile({ navigation }) {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   center: { justifyContent: 'center', alignItems: 'center' },
-  scrollContent: { padding: 20 },
+  scrollContent: { paddingHorizontal: 24, paddingBottom: 40 },
 
-  // Profile Header
-  profileHeader: { alignItems: 'center', marginBottom: 30 },
+  // Profile Section
+  profileSection: { alignItems: 'center', marginBottom: 32,marginTop:20 },
+  avatarWrapper: {
+    position: 'relative',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+  },
   avatarContainer: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
-    borderWidth: 3,
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    borderWidth: 4,
     justifyContent: 'center',
     alignItems: 'center',
-    position: 'relative',
+    overflow: 'hidden',
   },
   avatar: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
+    width: '100%',
+    height: '100%',
   },
   editBadge: {
     position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    bottom: 4,
+    right: 4,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     justifyContent: 'center',
     alignItems: 'center',
+    borderWidth: 3,
     elevation: 4,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 3,
   },
   editIcon: { width: 16, height: 16 },
-  hintText: { marginTop: 12, fontSize: 14 },
 
   // Form
-  formContainer: {
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 24,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    elevation: 3,
-  },
-  inputGroup: { marginBottom: 20 },
+  formContainer: { marginBottom: 24 },
+  inputGroup: { marginBottom: 24 },
   label: {
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 8,
-    marginLeft: 2,
+    marginLeft: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    opacity: 0.8,
+  },
+  inputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    paddingHorizontal: 16,
+    minHeight: 56,
+    // Subtle shadow for depth
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
   },
   input: {
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    flex: 1,
     fontSize: 16,
+    fontWeight: '500',
+    paddingVertical: 10,
+  },
+  lockIconContainer: {
+    marginLeft: 10,
+    opacity: 0.7,
+  },
+  helperText: {
+    fontSize: 12,
+    marginTop: 6,
+    marginLeft: 4,
   },
 
-  // Buttons
+  // Footer / Button
+  footer: {
+    marginTop: 10,
+  },
   primaryButton: {
-    borderRadius: 12,
-    paddingVertical: 16,
+    borderRadius: 16,
+    paddingVertical: 18,
     alignItems: 'center',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 6,
   },
   primaryButtonText: {
     color: '#fff',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '700',
+    letterSpacing: 0.5,
   },
 
   // Modal
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 20,
   },
   modalContent: {
-    width: width * 0.85,
-    borderRadius: 20,
+    width: '100%',
+    maxWidth: 340,
+    borderRadius: 24,
     padding: 24,
     alignItems: 'center',
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.25,
-    shadowRadius: 10,
+    shadowRadius: 20,
     elevation: 10,
+  },
+  modalIndicator: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: 20,
   },
   modalTitle: {
     fontSize: 20,
-    fontWeight: '700',
-    marginBottom: 8,
+    fontWeight: '800',
+    marginBottom: 12,
     textAlign: 'center',
   },
   modalMessage: {
     fontSize: 16,
     textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 22,
+    marginBottom: 28,
+    lineHeight: 24,
+    opacity: 0.8,
   },
   modalButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 32,
-    borderRadius: 10,
-    minWidth: 120,
+    paddingVertical: 14,
+    width: '100%',
+    borderRadius: 14,
     alignItems: 'center',
+  },
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: '700',
   },
 });

@@ -17,7 +17,6 @@ import {
 import {
   getFirestore,
   doc,
-  getDoc,
   getDocFromCache,
   getDocFromServer,
 } from '@react-native-firebase/firestore';
@@ -72,32 +71,53 @@ export default function CustomerProfile({ navigation }) {
    * 2. If cache misses or fails, fall back to server fetch.
    */
   const fetchUserData = async () => {
+    setLoading(true);
     try {
       const session = await getUserSession();
-      const uniquePhone = session?.phone;
-      if (!uniquePhone) return;
+      // Handle session structure (object with phone or direct phone string)
+      const uniquePhone = session?.phone || (typeof session === 'string' ? session : null);
+
+      if (!uniquePhone) {
+        console.log('No valid phone found in session');
+        setLoading(false);
+        return;
+      }
 
       const db = getFirestore();
       const userDocRef = doc(db, 'UsersData', uniquePhone);
 
+      let fetchedData = null;
+
+      // 1. Try Cache
       try {
-        // 1. Try Cache
         const docSnap = await getDocFromCache(userDocRef);
         if (docSnap.exists()) {
-          setUserData(docSnap.data());
-          return; // Success with cache
+          fetchedData = docSnap.data();
         }
-        throw new Error('Cache miss');
       } catch (e) {
-        // 2. Fallback to Server
-        console.log('Fetching user data from server...');
-        const serverSnap = await getDocFromServer(userDocRef);
-        if (serverSnap.exists()) {
-          setUserData(serverSnap.data());
+        // Cache miss is expected if first load
+        console.log('Cache miss, fetching from server...');
+      }
+
+      // 2. Fallback to Server if cache failed or empty
+      if (!fetchedData) {
+        try {
+          const serverSnap = await getDocFromServer(userDocRef);
+          if (serverSnap.exists()) {
+            fetchedData = serverSnap.data();
+          }
+        } catch (serverError) {
+          console.error('Server fetch failed:', serverError);
         }
+      }
+
+      if (fetchedData) {
+        setUserData(fetchedData);
       }
     } catch (error) {
       console.error('Error fetching user data:', error);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -160,8 +180,19 @@ export default function CustomerProfile({ navigation }) {
               style={[styles.avatar, { borderColor: colors.border }]}
             />
             <View style={styles.profileInfo}>
-              <Text style={[styles.nameText, { color: colors.text }]}>{userData?.Name || 'User'}</Text>
-              <Text style={[styles.phoneText, { color: colors.subText }]}>{userData?.Phone || 'Loading...'}</Text>
+              {loading ? (
+                <ActivityIndicator size="small" color={colors.primary} style={{ alignSelf: 'flex-start' }} />
+              ) : (
+                <>
+                  <Text style={[styles.nameText, { color: colors.text }]}>{userData?.Name || 'User'}</Text>
+                  <Text style={[styles.phoneText, { color: colors.subText }]}>{userData?.Phone || 'No Phone'}</Text>
+                  {userData?.Address ? (
+                    <Text style={[styles.phoneText, { color: colors.subText, marginTop: 4 }]}>
+                      {userData.Address}
+                    </Text>
+                  ) : null}
+                </>
+              )}
               <TouchableOpacity
                 style={styles.viewProfileBtn}
                 onPress={() => navigation.navigate('EditProfile', { userData: userData })}

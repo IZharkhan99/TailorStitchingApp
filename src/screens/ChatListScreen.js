@@ -34,6 +34,7 @@ import {
 // ... other imports ...
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import { useNavigation } from '@react-navigation/native';
+import { getUserSession } from '../Components/getUserSession';
 
 const { width, height } = Dimensions.get('window');
 // const db = getFirestore(); // REMOVED

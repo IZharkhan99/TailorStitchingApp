@@ -172,7 +172,7 @@ const OtpVerification = ({ navigation, route }) => {
           },
           Role: UsersInfo.Role,
           createdAt: formatDateTime(),
-          profilePicture: false,
+          //profilePicture: false,
           OneSignalId: oneSignalId || null,
           PushToken: pushToken || null,
         };

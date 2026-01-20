@@ -142,6 +142,9 @@ const AddCustomer = ({ navigation, route }) => {
   const [isEdit, setIsEdit] = useState(false);
   const [editId, setEditId] = useState(null);
 
+  // Refs for measurement inputs to handle auto-focus
+  const inputRefs = useRef({});
+
   // --- HELPERS: DATA FETCHING ---
   const getDocSmart = async (docRef) => {
     try {
@@ -281,7 +284,7 @@ const AddCustomer = ({ navigation, route }) => {
     const newErrors = {};
     if (!name.trim()) newErrors.name = 'Name is required';
     if (!phone.trim()) newErrors.phone = 'Phone is required';
-    if (!image.trim()) newErrors.image = 'Image is required';
+    //if (!image.trim()) newErrors.image = 'Image is required';
     if (!address.trim()) newErrors.address = 'Address is required';
     
     setErrors(newErrors);
@@ -417,7 +420,6 @@ const AddCustomer = ({ navigation, route }) => {
 
   // --- RENDER HELPERS ---
   const renderMeasurementInput = (input, idx) => {
-    // Refs could be optimized but simplified here for readability
     return (
       <View key={idx} style={[styles.mBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <View style={styles.mIconContainer}>
@@ -427,6 +429,7 @@ const AddCustomer = ({ navigation, route }) => {
         <View style={styles.mInputGroup}>
            {/* X Value */}
            <TextInput
+             ref={(el) => (inputRefs.current[`${idx}_x`] = el)}
              style={[styles.mInputMain, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
              placeholder="00"
              placeholderTextColor={colors.placeholder}
@@ -434,33 +437,48 @@ const AddCustomer = ({ navigation, route }) => {
              maxLength={2}
              value={input.x}
              onChangeText={(v) => {
+                const text = v.replace(/[^0-9]/g, '');
                 const updated = [...measurementFields];
-                updated[idx].x = v.replace(/[^0-9]/g, '');
+                updated[idx].x = text;
                 setMeasurementFields(updated);
+                if (text.length === 2) {
+                    inputRefs.current[`${idx}_y`]?.focus();
+                }
              }}
            />
            {/* Y / Z Values */}
            <View style={styles.mInputStack}>
               <TextInput
+                ref={(el) => (inputRefs.current[`${idx}_y`] = el)}
                 style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
                 keyboardType="number-pad"
+                placeholder="0"
+                placeholderTextColor={colors.placeholder}
                 maxLength={1}
                 value={input.y}
                 onChangeText={(v) => {
+                  const text = v.replace(/[^0-9]/g, '');
                   const updated = [...measurementFields];
-                  updated[idx].y = v.replace(/[^0-9]/g, '');
+                  updated[idx].y = text;
                   setMeasurementFields(updated);
+                  if (text.length === 1) {
+                      inputRefs.current[`${idx}_z`]?.focus();
+                  }
                 }}
               />
               <View style={[styles.mDivider, { backgroundColor: colors.text }]} />
               <TextInput
+                ref={(el) => (inputRefs.current[`${idx}_z`] = el)}
                 style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
                 keyboardType="number-pad"
+                placeholder="0"
+                placeholderTextColor={colors.placeholder}
                 maxLength={1}
                 value={input.z}
                 onChangeText={(v) => {
+                  const text = v.replace(/[^0-9]/g, '');
                   const updated = [...measurementFields];
-                  updated[idx].z = v.replace(/[^0-9]/g, '');
+                  updated[idx].z = text;
                   setMeasurementFields(updated);
                 }}
               />
@@ -468,6 +486,76 @@ const AddCustomer = ({ navigation, route }) => {
         </View>
       </View>
     );
+  };
+
+  // Helper to group items for rendering Garment Features
+  const getGroupedFeatures = () => {
+    const groups = [];
+    let currentGroup = null;
+    
+    step2Items.forEach((item, index) => {
+      if (item.type === 'section') {
+        if (currentGroup) groups.push(currentGroup);
+        currentGroup = { ...item, index, options: [] };
+      } else if (item.type === 'option') {
+        if (currentGroup) {
+          currentGroup.options.push({ ...item, index });
+        }
+      }
+    });
+    if (currentGroup) groups.push(currentGroup);
+    return groups;
+  };
+
+  const renderGarmentFeatures = () => {
+    const groupedFeatures = getGroupedFeatures();
+
+    return groupedFeatures.map((group, gIdx) => (
+      <View key={`group_${gIdx}`} style={styles.featureGroup}>
+         {/* Section Header */}
+         <View style={[styles.groupHeader, { backgroundColor: colors.highlight, borderLeftColor: colors.primary }]}>
+            <Text style={[styles.groupTitle, { color: colors.text }]}>{group.label}</Text>
+         </View>
+
+         {/* Horizontal Options */}
+         <ScrollView 
+           horizontal 
+           showsHorizontalScrollIndicator={false} 
+           contentContainerStyle={styles.optionsContainer}
+         >
+            {group.options.map((opt, oIdx) => {
+               const isSelected = step2Options[group.label] === opt.key;
+               return (
+                 <TouchableOpacity
+                   key={`opt_${oIdx}`}
+                   onPress={() => setStep2Options(p => ({ ...p, [group.label]: opt.key }))}
+                   style={[
+                     styles.optionCard, 
+                     { 
+                       backgroundColor: colors.card, 
+                       borderColor: isSelected ? colors.primary : colors.border,
+                       borderWidth: isSelected ? 2 : 1
+                     }
+                   ]}
+                 >
+                    <AppIcons name={opt.image?.name} size={55} style={{ tintColor: colors.text, marginBottom: 8 }} />
+                    <Text style={[styles.optionText, { color: colors.text }]} numberOfLines={2}>
+                      {opt.label}
+                    </Text>
+                    {isSelected && (
+                       <View style={{ position: 'absolute', top: 5, right: 5 }}>
+                         <Text style={{ color: colors.primary, fontSize: 10 }}>✓</Text>
+                       </View>
+                    )}
+                 </TouchableOpacity>
+               );
+            })}
+            {group.options.length === 0 && (
+               <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>No options</Text>
+            )}
+         </ScrollView>
+      </View>
+    ));
   };
 
   return (
@@ -548,32 +636,7 @@ const AddCustomer = ({ navigation, route }) => {
 
             {expandStep2 && (
               <View style={styles.featuresContainer}>
-                {(() => {
-                   let currentSection = null;
-                   return step2Items.map((item, idx) => {
-                     if (item.type === 'section') {
-                       currentSection = item.label;
-                       return <Text key={idx} style={[styles.featureSectionTitle, { color: colors.text }]}>{item.label}</Text>;
-                     }
-                     if (item.type === 'option') {
-                       const isSelected = step2Options[currentSection] === item.key;
-                       return (
-                         <TouchableOpacity 
-                            key={idx} 
-                            onPress={() => setStep2Options(p => ({ ...p, [currentSection]: item.key }))}
-                            style={[styles.featureRow, { backgroundColor: colors.inputBg, borderColor: isSelected ? colors.primary : colors.border }]}
-                         >
-                            <View style={styles.rowCenter}>
-                               {item.image && <Image source={item.image.source} style={styles.featureIcon} />}
-                               <Text style={{ color: colors.text, marginLeft: 10 }}>{item.label}</Text>
-                            </View>
-                            {isSelected && <Text style={{ color: colors.primary, fontWeight: 'bold' }}>✓</Text>}
-                         </TouchableOpacity>
-                       );
-                     }
-                     return null;
-                   });
-                })()}
+                {renderGarmentFeatures()}
               </View>
             )}
             
@@ -653,12 +716,12 @@ const styles = StyleSheet.create({
   gridContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   mBox: { width: '48%', borderRadius: 8, borderWidth: 1, padding: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
   mIconContainer: { alignItems: 'center', width: 40 },
-  mIcon: { width: 24, height: 24, marginBottom: 4, opacity: 0.6 },
+  mIcon: { width: 50, height: 50, marginBottom: 4, },
   mLabel: { fontSize: 10, textAlign: 'center' },
   mInputGroup: { flex: 1, flexDirection: 'row', gap: 4 },
-  mInputMain: { flex: 1, height: 40, borderRadius: 6, borderWidth: 1, textAlign: 'center', fontSize: 16, fontWeight: 'bold' },
+  mInputMain: { flex: 1, height: 40, borderRadius: 6, borderWidth: 1, textAlign: 'center', fontSize: 16, fontWeight: 'bold' ,marginTop:15},
   mInputStack: { width: 30, alignItems: 'center', justifyContent: 'center' },
-  mInputSmall: { width: '100%', height: 18, borderRadius: 4, borderWidth: 1, textAlign: 'center', fontSize: 10 },
+  mInputSmall: { width: '100%', height: 35, borderRadius: 4, borderWidth: 1, textAlign: 'center', fontSize: 10 },
   mDivider: { width: 20, height: 1, marginVertical: 1 },
 
   // Features
@@ -682,6 +745,14 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 8 },
   modalMessage: { fontSize: 16, marginBottom: 20 },
   modalItem: { paddingVertical: 14, borderBottomWidth: 1 },
+
+  // New Feature Styles
+  featureGroup: { marginBottom: 16 },
+  groupHeader: { paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8, marginBottom: 8, borderLeftWidth: 4, justifyContent: 'center' },
+  groupTitle: { fontSize: 16, fontWeight: '700' },
+  optionsContainer: { paddingLeft: 4, paddingBottom: 4 },
+  optionCard: { width: 100, height: 100, justifyContent: 'center', alignItems: 'center', borderRadius: 12, borderWidth: 1, marginRight: 10, padding: 8 },
+  optionText: { fontSize: 12, textAlign: 'center', fontWeight: '500', marginTop: 4 },
 });
 
 export default AddCustomer;

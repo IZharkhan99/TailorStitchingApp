@@ -297,7 +297,6 @@ export default function CreateTemplates({ navigation }) {
 
   // --- RENDER HELPERS ---
   const renderIconItem = ({ item }) => (
-    console.log("------ Selected Icon:", selectedIcon, "Item:", item),
     <TouchableOpacity 
       onPress={() => setSelectedIcon(item)} 
       style={[styles.iconItem, selectedIcon.name === item.name && { borderColor: colors.primary, borderWidth: 2 }]}
@@ -305,6 +304,27 @@ export default function CreateTemplates({ navigation }) {
       <AppIcons name={item.name} size={50} style={{ tintColor: colors.text }} />
     </TouchableOpacity>
   );
+
+  // Helper to group items for rendering Garment Features
+  const getGroupedFeatures = () => {
+    const groups = [];
+    let currentGroup = null;
+    
+    step2Items.forEach((item, index) => {
+      if (item.type === 'section') {
+        if (currentGroup) groups.push(currentGroup);
+        currentGroup = { ...item, index, options: [] };
+      } else if (item.type === 'option') {
+        if (currentGroup) {
+          currentGroup.options.push({ ...item, index });
+        }
+      }
+    });
+    if (currentGroup) groups.push(currentGroup);
+    return groups;
+  };
+
+  const groupedFeatures = getGroupedFeatures();
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
@@ -392,7 +412,7 @@ export default function CreateTemplates({ navigation }) {
                            style={[styles.measureItem, { backgroundColor: colors.card, borderColor: colors.border }]} 
                            onLongPress={() => promptDelete('row', null, idx)}
                         >
-                           <AppIcons name={field.image?.name} size={24} style={{ tintColor: colors.text, marginBottom: 5 }} />
+                           <AppIcons name={field.image?.name} size={50} style={{ tintColor: colors.text, marginBottom: 5 }} />
                            <Text style={[styles.measureText, { color: colors.text }]} numberOfLines={1}>{field.placeholder}</Text>
                         </TouchableOpacity>
                       ))}
@@ -417,27 +437,39 @@ export default function CreateTemplates({ navigation }) {
 
                {expandFeatures && (
                  <View style={styles.sectionContent}>
-                    {step2Items.map((item, idx) => (
-                      <TouchableOpacity
-                        key={idx}
-                        onLongPress={() => promptDelete(item.type, null, idx)}
-                        style={[
-                          styles.featureRow,
-                          item.type === 'section' ? { backgroundColor: colors.highlightCard, marginTop: 8 } : { backgroundColor: colors.card, marginLeft: 16 },
-                          { borderColor: colors.border }
-                        ]}
-                      >
-                         {item.type === 'option' && (
-                           <AppIcons name={item.image?.name} size={20} style={{ tintColor: colors.text, marginRight: 10 }} />
-                         )}
-                         <Text style={{ 
-                           color: colors.text, 
-                           fontWeight: item.type === 'section' ? '700' : '400', 
-                           fontSize: item.type === 'section' ? 16 : 14 
-                         }}>
-                           {item.label}
-                         </Text>
-                      </TouchableOpacity>
+                    {groupedFeatures.map((group, gIdx) => (
+                      <View key={`group_${gIdx}`} style={styles.featureGroup}>
+                         {/* Section Header */}
+                         <TouchableOpacity 
+                           onLongPress={() => promptDelete('section', null, group.index)}
+                           style={[styles.groupHeader, { backgroundColor: colors.highlightCard, borderLeftColor: colors.primary }]}
+                         >
+                            <Text style={[styles.groupTitle, { color: colors.text }]}>{group.label}</Text>
+                         </TouchableOpacity>
+
+                         {/* Horizontal Options */}
+                         <ScrollView 
+                           horizontal 
+                           showsHorizontalScrollIndicator={false} 
+                           contentContainerStyle={styles.optionsContainer}
+                         >
+                            {group.options.map((opt, oIdx) => (
+                              <TouchableOpacity
+                                key={`opt_${oIdx}`}
+                                onLongPress={() => promptDelete('option', null, opt.index)}
+                                style={[styles.optionCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                              >
+                                 <AppIcons name={opt.image?.name} size={50} style={{ tintColor: colors.text, marginBottom: 8 }} />
+                                 <Text style={[styles.optionText, { color: colors.text }]} numberOfLines={2}>
+                                   {opt.label}
+                                 </Text>
+                              </TouchableOpacity>
+                            ))}
+                            {group.options.length === 0 && (
+                               <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>No options</Text>
+                            )}
+                         </ScrollView>
+                      </View>
                     ))}
 
                     <View style={styles.buttonRow}>
@@ -634,12 +666,42 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   measureText: { fontSize: 14, fontWeight: '500' },
-  featureRow: {
-    flexDirection: 'row',
+  
+  // Updated Feature Styles
+  featureGroup: {
+    marginBottom: 16,
+  },
+  groupHeader: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    marginBottom: 8,
+    borderLeftWidth: 4,
+    justifyContent: 'center',
+  },
+  groupTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  optionsContainer: {
+    paddingLeft: 4,
+    paddingBottom: 4,
+  },
+  optionCard: {
+    width: 100,
+    height: 100,
+    justifyContent: 'center',
     alignItems: 'center',
-    padding: 12,
-    borderBottomWidth: 1,
-    marginBottom: 0,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginRight: 10,
+    padding: 8,
+  },
+  optionText: {
+    fontSize: 12,
+    textAlign: 'center',
+    fontWeight: '500',
+    marginTop: 4,
   },
   iconItem: {
     width: '18%',

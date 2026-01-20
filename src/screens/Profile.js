@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,8 @@ import {
   Dimensions,
   ActivityIndicator,
   Platform,
-  StatusBar
+  StatusBar,
+  Animated
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -42,6 +43,41 @@ const { width } = Dimensions.get('window');
 const icons = {
   profilePlaceholder: require('../Resource/profile_fill.png'),
   edit: require('../Resource/edit.png'),
+};
+
+// Helper Component for Blinking Dot
+const BlinkingDot = ({ color }) => {
+  const opacity = useRef(new Animated.Value(0.5)).current;
+
+  useEffect(() => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+        Animated.timing(opacity, {
+          toValue: 0.4,
+          duration: 800,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+  }, []);
+
+  return (
+    <Animated.View
+      style={{
+        width:10,
+        height: 10,
+        borderRadius: 6,
+        backgroundColor: color,
+        marginRight: 8,
+        opacity: opacity,
+      }}
+    />
+  );
 };
 
 export default function ProfileScreen({ navigation }) {
@@ -329,11 +365,12 @@ export default function ProfileScreen({ navigation }) {
     <TouchableOpacity
       style={[
         styles.settingRow,
-        { backgroundColor: highlight ? colors.highlightCard : colors.card },
+        { backgroundColor: colors.card },
       ]}
       activeOpacity={0.7}
       onPress={onPress}
     >
+      
       <View style={styles.iconContainer}>
         {typeof icon === 'string' ? (
            <Text style={{ fontSize: 20 }}>{icon}</Text>
@@ -344,6 +381,9 @@ export default function ProfileScreen({ navigation }) {
       <Text style={[styles.settingText, { color: isDestructive ? colors.danger : colors.text, fontWeight: isDestructive ? '600' : '400' }]}>
         {title}
       </Text>
+      {highlight && (
+        <BlinkingDot color={colors.danger} />
+      )}
       {rightElement ? rightElement : <Text style={[styles.chevron, { color: colors.subText }]}>›</Text>}
     </TouchableOpacity>
   );
@@ -357,6 +397,7 @@ export default function ProfileScreen({ navigation }) {
         {/* Profile Header */}
         <View style={[styles.profileCard, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <View style={styles.profileHeader}>
+           
             <Image
               source={userData?.Image ? { uri: userData.Image } : profileImage}
               style={[styles.avatar, { borderColor: colors.border }]}
@@ -371,6 +412,9 @@ export default function ProfileScreen({ navigation }) {
                 <Text style={[styles.viewProfileText, { color: colors.primary }]}>Edit Profile</Text>
               </TouchableOpacity>
             </View>
+             {(!userData.Name || !userData.Image) && (
+              <BlinkingDot color={colors.danger} />
+            )}
           </View>
         </View>
 
@@ -913,5 +957,3 @@ const styles = StyleSheet.create({
     opacity: 0.8,
   },
 });
-
-

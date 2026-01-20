@@ -578,13 +578,13 @@ export default function TailorsScreen() {
                 <View style={styles.grid}>
                   {selectedDesign?.measurements?.map((m, i) => (
                     <View key={i} style={[styles.measureCard, { backgroundColor: colors.measurementBoxBg }]}>
-                      <View style={styles.measureIconRow}>
-                        {m.iconName && <AppIcons name={m.iconName} style={[styles.measureIcon, { tintColor: colors.subText }]} />}
-                        <Text style={[styles.measureLabel, { color: colors.subText, marginLeft: m.iconName ? 4 : 0 }]}>{m.fieldName}</Text>
+                      <View style={styles.measureLeft}>
+                        {m.iconName && <AppIcons name={m.iconName} style={[styles.measureIcon]} />}
+                        <Text style={[styles.measureLabel, { color: colors.subText }]} numberOfLines={2}>{m.fieldName}</Text>
                       </View>
                       <View style={styles.measureValBox}>
                         <Text style={[styles.measureBig, { color: colors.text }]}>{m.x || 0}</Text>
-                        {(m.y && m.z && m.y !== '0') && (
+                        {(m.y && m.z && m.y ) && (
                           <View style={styles.fraction}>
                             <Text style={{ color: colors.text, fontSize: 10 }}>{m.y}</Text>
                             <View style={{ height: 1, backgroundColor: colors.text, width: 12 }} />
@@ -600,21 +600,43 @@ export default function TailorsScreen() {
                   {selectedDesign?.garmentFeatures?.map((feat, fIdx) => (
                     <View key={fIdx} style={[styles.featCard, { backgroundColor: colors.measurementBoxBg }]}>
                       <Text style={[styles.featTitle, { color: colors.text }]}>{feat.section}</Text>
-                      {feat.options.map((opt, oIdx) => {
-                        const isSelected = updatedGarmentFeatures[fIdx]?.option?.name === opt.name;
-                        return (
-                          <TouchableOpacity
-                            key={oIdx}
-                            style={[styles.optRow, isSelected && { backgroundColor: colors.highlightCard, borderRadius: 8 }]}
-                            onPress={() => handleSelectGarmentOption(fIdx, opt)}
-                          >
-                            <Text style={{ flex: 1, color: colors.text }}>{opt.name}</Text>
-                            <View style={[styles.radio, { borderColor: isSelected ? colors.primary : colors.subText }]}>
-                              {isSelected && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary }} />}
-                            </View>
-                          </TouchableOpacity>
-                        );
-                      })}
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 5 }}>
+                        {feat.options.map((opt, oIdx) => {
+                          const isSelected = updatedGarmentFeatures[fIdx]?.option?.name === opt.name;
+                          return (
+                            <TouchableOpacity
+                              key={oIdx}
+                              style={[
+                                styles.optCard,
+                                {
+                                  backgroundColor: isSelected ? colors.highlightCard : colors.card,
+                                  borderColor: isSelected ? colors.primary : colors.border,
+                                  borderWidth: isSelected ? 2 : 1
+                                }
+                              ]}
+                              onPress={() => handleSelectGarmentOption(fIdx, opt)}
+                            >
+                              {opt.iconName && (
+                                <AppIcons 
+                                  name={opt.iconName} 
+                                  style={[styles.featIconCard, { tintColor: isSelected ? colors.primary : colors.text }]} 
+                                />
+                              )}
+                              <Text 
+                                style={{ 
+                                  color: isSelected ? colors.primary : colors.text, 
+                                  fontSize: 12, 
+                                  textAlign: 'center',
+                                  fontWeight: isSelected ? '700' : '400'
+                                }}
+                                numberOfLines={2}
+                              >
+                                {opt.name}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </ScrollView>
                     </View>
                   ))}
                 </View>
@@ -761,12 +783,12 @@ const styles = StyleSheet.create({
 
   // Grid
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
-  measureCard: { width: '48%', padding: 12, borderRadius: 12, marginBottom: 10, height: 80, justifyContent: 'space-between' },
-  measureIconRow: { flexDirection: 'row', alignItems: 'center' },
-  measureIcon: { width: 16, height: 16 },
-  measureLabel: { fontSize: 12, fontWeight: '600', flex: 1 },
-  measureValBox: { flexDirection: 'row', alignItems: 'flex-end', alignSelf: 'flex-end' },
-  measureBig: { fontSize: 24, fontWeight: '700', marginRight: 4 },
+  measureCard: { width: '48%', padding: 10, borderRadius: 12, marginBottom: 10, minHeight: 60, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  measureLeft: {  alignItems: 'center', flex: 1, marginRight: 4 },
+  measureIcon: { width:50, height: 50, marginRight: 6 },
+  measureLabel: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  measureValBox: { flexDirection: 'row', alignItems: 'center' },
+  measureBig: { fontSize: 18, fontWeight: '700', marginRight: 2 },
   fraction: { alignItems: 'center', justifyContent: 'center' },
 
   // Form Elements
@@ -779,7 +801,7 @@ const styles = StyleSheet.create({
   // Features
   featCard: { padding: 12, borderRadius: 12, marginBottom: 10 },
   featTitle: { fontWeight: '700', marginBottom: 8 },
-  optRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 6 },
-  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  optCard: { width: 100, height: 100, borderRadius: 12, marginRight: 10, alignItems: 'center', justifyContent: 'center', padding: 8 },
+  featIconCard: { width: 50, height: 50, marginBottom: 8 },
   selectedFabricPreview: { flexDirection: 'row', alignItems: 'center', padding: 10, borderRadius: 10, marginBottom: 15 }
 });

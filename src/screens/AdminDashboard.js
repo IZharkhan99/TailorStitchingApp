@@ -71,20 +71,24 @@ export default function AdminDashboard() {
   const [showAmount, setShowAmount] = useState(false);
   const [period, setPeriod] = useState('monthly');
   const [showDateFilter, setShowDateFilter] = useState(false);
-  
+
+  // Setup Alert State
+  const [setupModalVisible, setSetupModalVisible] = useState(false);
+  const [missingFeatures, setMissingFeatures] = useState([]);
+
   const [ordersData, setOrdersData] = useState({
     total: 0, complete: 0, pending: 0, normalComplete: 0,
     urgentComplete: 0, urgentPending: 0, totalUrgent: 0,
     paidAmount: 0, unpaidAmount: 0, expenses: 0, finalAmount: 0,
   });
-  
+
   const [expensesData, setExpensesData] = useState([]);
   const [unpaidDueUser, setUnpaidDueUser] = useState([]);
   const [unpaidDueUserModal, setUnpaidDueUserModal] = useState(false);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [selectedDueUser, setSelectedDueUser] = useState(null);
   const [paidInputs, setPaidInputs] = useState({});
-  
+
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [showPicker, setShowPicker] = useState({ type: null, visible: false });
@@ -166,7 +170,7 @@ export default function AdminDashboard() {
 
     switch (periodOption) {
       case 'daily':
-         return normalizedDate >= target && normalizedDate < new Date(target.getTime() + 86400000);
+        return normalizedDate >= target && normalizedDate < new Date(target.getTime() + 86400000);
       case 'weekly':
         target.setDate(now.getDate() - 7);
         return normalizedDate >= target && normalizedDate <= now;
@@ -179,7 +183,7 @@ export default function AdminDashboard() {
   };
 
   // --- DATA FETCHING (MODERNIZED FIREBASE) ---
-  
+
   // Generic Helper for Cache-First Strategy
   const fetchWithCacheStrategy = async (queryRef, forceServer = false) => {
     try {
@@ -201,13 +205,19 @@ export default function AdminDashboard() {
       const userDocRef = doc(db, 'UsersData', session.phone);
       // User data changes rarely, try cache
       const snap = await getDoc(userDocRef).catch(() => null);
-      
+
       if (snap?.exists()) {
         const user = snap.data();
         if (user.Role === 'Tailor') {
-           if (!user.garmentsFeature || !user.measurementFeature || !user.costList) {
-              // Silent check or use a non-intrusive banner instead of blocking Alert in prod
-           }
+          const missing = [];
+          if (!user.garmentsFeature) missing.push("Garment Features");
+          if (!user.measurementFeature) missing.push("Measurement Templates");
+          if (!user.costList) missing.push("Cost List");
+
+          if (missing.length > 0) {
+            setMissingFeatures(missing);
+            setSetupModalVisible(true);
+          }
         }
       }
     } catch (error) {
@@ -218,12 +228,12 @@ export default function AdminDashboard() {
   const fetchExpenses = async (periodOption, customFrom, customTo, forceRefresh) => {
     const session = await getUserSession();
     if (!session?.phone) return [];
-    
+
     try {
       const db = getFirestore();
       const q = query(collection(db, 'UsersData', session.phone, 'ShopExpenses'));
       const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
-      
+
       const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       const filtered = data.filter(e => isDateInPeriod(e.date, periodOption, customFrom, customTo));
       setExpensesData(filtered);
@@ -247,14 +257,14 @@ export default function AdminDashboard() {
         total: 0, complete: 0, pending: 0, normalComplete: 0, urgentComplete: 0,
         urgentPending: 0, totalUrgent: 0, paidAmount: 0, unpaidAmount: 0
       };
-      
+
       const filteredList = [];
 
       snapshot.docs.forEach(docSnap => {
         const data = docSnap.data();
         // Safe access to orders array
         const orders = Array.isArray(data.orders) ? data.orders : [];
-        
+
         // 1. Calculate Unpaid (Global, not filtered by date usually, but depends on business logic)
         // Assuming unpaid is cumulative, we sum all unpaid regardless of date
         stats.unpaidAmount += orders.reduce((sum, o) => sum + Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0), 0);
@@ -263,34 +273,38 @@ export default function AdminDashboard() {
         const periodOrders = orders.filter(o => o.orderAt && isDateInPeriod(o.orderAt, periodOption, customFrom, customTo));
 
         periodOrders.forEach(o => {
-           const status = o.Status?.toLowerCase();
-           const isUrgent = o.orderType?.toLowerCase() === 'urgent';
-           const paid = Number(o.AmountStatus?.Paid || 0);
+          const status = o.Status?.toLowerCase();
+          const isUrgent = o.orderType?.toLowerCase() === 'urgent';
+          const paid = Number(o.AmountStatus?.Paid || 0);
 
-           if (['pending', 'complete', 'inprocess'].includes(status)) stats.total++;
-           
-           if (status === 'complete') {
-             stats.complete++;
-             isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
-           }
-           if (status === 'pending') {
-             stats.pending++;
-             if (isUrgent) stats.urgentPending++;
-           }
-           
-           stats.paidAmount += paid;
+          if (['pending', 'complete', 'inprocess'].includes(status)) stats.total++;
 
-           filteredList.push({
-             id: docSnap.id,
-             customer: data.name,
-             address: data.address,
-             phone: data.phone,
-             status,
-             urgent: isUrgent,
-             date: o.orderAt,
-             image: data.Image || data.image || 'https://via.placeholder.com/100',
-             amountStatus: o.AmountStatus
-           });
+          if (status === 'complete') {
+            stats.complete++;
+            isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
+          }
+          if (status === 'pending') {
+            stats.pending++;
+            if (isUrgent) stats.urgentPending++;
+          }
+
+          stats.paidAmount += paid;
+
+          // Filter for modal list: only pending, complete, inprocess
+          if (['pending', 'complete', 'inprocess'].includes(status)) {
+            filteredList.push({
+              id: docSnap.id,
+              customer: data.name,
+              address: data.address,
+              phone: data.phone,
+              status,
+              urgent: isUrgent,
+              date: o.orderAt,
+              // Try to get order specific image first, then customer image
+              image: o.image || o.Image || data.Image || data.image || 'https://via.placeholder.com/100',
+              amountStatus: o.AmountStatus
+            });
+          }
         });
       });
 
@@ -330,7 +344,7 @@ export default function AdminDashboard() {
     const f = parseSelectedDate(fromDate);
     const t = parseSelectedDate(toDate);
     if (f > t) return Alert.alert('Validation', 'From date cannot be after To date');
-    
+
     setDateFilterActive(true);
     fetchAllData('custom', fromDate, toDate, false);
   };
@@ -343,14 +357,14 @@ export default function AdminDashboard() {
       const db = getFirestore();
       const q = query(collection(db, 'UsersData', session.phone, 'PlaceOrders'));
       const snap = await getDocsFromServer(q);
-      
+
       const users = [];
       snap.forEach(d => {
         const data = d.data();
         const orders = data.orders || [];
         const dueOrders = orders.filter(o => Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0) > 0);
         const totalDue = dueOrders.reduce((sum, o) => sum + Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0), 0);
-        
+
         if (totalDue > 0) {
           users.push({ id: d.id, ...data, totalDue, orders: dueOrders });
         }
@@ -358,7 +372,7 @@ export default function AdminDashboard() {
       setUnpaidDueUser(users);
       setModalTitle('Unpaid Customers');
       setUnpaidDueUserModal(true);
-    } catch(e) { Alert.alert("Error", "Could not fetch unpaid users"); }
+    } catch (e) { Alert.alert("Error", "Could not fetch unpaid users"); }
     finally { setLoading(false); }
   };
 
@@ -380,7 +394,7 @@ export default function AdminDashboard() {
         updated = true;
         const currentPaid = Number(o.AmountStatus?.Paid || 0);
         const currentUnpaid = Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0);
-        
+
         return {
           ...o,
           AmountStatus: { Paid: currentPaid + payAmount, Unpaid: currentUnpaid - payAmount }
@@ -414,28 +428,28 @@ export default function AdminDashboard() {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
-      <ScrollView 
-        contentContainerStyle={styles.scrollContent} 
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
       >
-        
+
         {/* 1. FINANCIAL SUMMARY CARD */}
         <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-          <TouchableOpacity 
-            style={styles.cardHeader} 
+          <TouchableOpacity
+            style={styles.cardHeader}
             onPress={() => setShowAmount(!showAmount)}
             activeOpacity={0.7}
           >
             <Text style={[styles.cardTitle, { color: colors.text }]}>Financial Overview</Text>
             <Text style={{ fontSize: 18, color: colors.primary }}>{showAmount ? '▼' : '▶'}</Text>
           </TouchableOpacity>
-          
+
           {showAmount ? (
             <View style={styles.cardBody}>
               {renderStatRow("Total Revenue", `Rs. ${ordersData.paidAmount}`, colors.primary)}
               <TouchableOpacity onPress={fetchUnpaidUsers}>
-                 {renderStatRow("Unpaid Due (Tap to View)", `Rs. ${ordersData.unpaidAmount}`, colors.danger)}
+                {renderStatRow("Unpaid Due (Tap to View)", `Rs. ${ordersData.unpaidAmount}`, colors.danger)}
               </TouchableOpacity>
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
               {renderStatRow("Total Expenses", `Rs. ${ordersData.expenses}`, colors.warning)}
@@ -465,8 +479,8 @@ export default function AdminDashboard() {
           </View>
 
           {/* Date Filter Toggle */}
-          <TouchableOpacity 
-            style={styles.dateToggle} 
+          <TouchableOpacity
+            style={styles.dateToggle}
             onPress={() => setShowDateFilter(!showDateFilter)}
           >
             <Text style={{ color: colors.primary, fontWeight: '600' }}>
@@ -476,23 +490,23 @@ export default function AdminDashboard() {
 
           {showDateFilter && (
             <View style={[styles.dateFilterContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
-               <View style={styles.dateRow}>
-                 <TouchableOpacity 
-                   style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
-                   onPress={() => setShowPicker({ type: 'from', visible: true })}
-                 >
-                    <Text style={{ color: fromDate ? colors.text : colors.placeholder }}>{fromDate || 'From Date'}</Text>
-                 </TouchableOpacity>
-                 <TouchableOpacity 
-                   style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
-                   onPress={() => setShowPicker({ type: 'to', visible: true })}
-                 >
-                    <Text style={{ color: toDate ? colors.text : colors.placeholder }}>{toDate || 'To Date'}</Text>
-                 </TouchableOpacity>
-                 <TouchableOpacity style={[styles.searchBtn, { backgroundColor: colors.primary }]} onPress={handleDateFilter}>
-                    <Text style={{ color: '#FFF' }}>🔍</Text>
-                 </TouchableOpacity>
-               </View>
+              <View style={styles.dateRow}>
+                <TouchableOpacity
+                  style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
+                  onPress={() => setShowPicker({ type: 'from', visible: true })}
+                >
+                  <Text style={{ color: fromDate ? colors.text : colors.placeholder }}>{fromDate || 'From Date'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
+                  onPress={() => setShowPicker({ type: 'to', visible: true })}
+                >
+                  <Text style={{ color: toDate ? colors.text : colors.placeholder }}>{toDate || 'To Date'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.searchBtn, { backgroundColor: colors.primary }]} onPress={handleDateFilter}>
+                  <Text style={{ color: '#FFF' }}>🔍</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
         </View>
@@ -500,49 +514,49 @@ export default function AdminDashboard() {
         <Text style={[styles.sectionHeader, { color: colors.subText }]}>STATS FOR: {periodDisplayText}</Text>
 
         {/* 3. ORDER STATISTICS */}
-        <TouchableOpacity 
+        <TouchableOpacity
           style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}
           onPress={() => { setModalTitle('Detailed Orders'); setModalVisible(true); }}
         >
-           <View style={styles.cardHeader}>
-             <Text style={[styles.cardTitle, { color: colors.text }]}>Order Statistics</Text>
-             <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.total} Orders</Text>
-           </View>
-           <View style={styles.statsGrid}>
-              <View style={styles.gridItem}>
-                 <Text style={[styles.gridLabel, { color: colors.subText }]}>Complete</Text>
-                 <Text style={[styles.gridValue, { color: colors.success }]}>{ordersData.complete}</Text>
-              </View>
-              <View style={styles.gridItem}>
-                 <Text style={[styles.gridLabel, { color: colors.subText }]}>Pending</Text>
-                 <Text style={[styles.gridValue, { color: colors.warning }]}>{ordersData.pending}</Text>
-              </View>
-              <View style={styles.gridItem}>
-                 <Text style={[styles.gridLabel, { color: colors.subText }]}>Urgent</Text>
-                 <Text style={[styles.gridValue, { color: colors.danger }]}>{ordersData.totalUrgent}</Text>
-              </View>
-           </View>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Order Statistics</Text>
+            <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.total} Orders</Text>
+          </View>
+          <View style={styles.statsGrid}>
+            <View style={styles.gridItem}>
+              <Text style={[styles.gridLabel, { color: colors.subText }]}>Complete</Text>
+              <Text style={[styles.gridValue, { color: colors.success }]}>{ordersData.complete}</Text>
+            </View>
+            <View style={styles.gridItem}>
+              <Text style={[styles.gridLabel, { color: colors.subText }]}>Pending</Text>
+              <Text style={[styles.gridValue, { color: colors.warning }]}>{ordersData.pending}</Text>
+            </View>
+            <View style={styles.gridItem}>
+              <Text style={[styles.gridLabel, { color: colors.subText }]}>Urgent</Text>
+              <Text style={[styles.gridValue, { color: colors.danger }]}>{ordersData.totalUrgent}</Text>
+            </View>
+          </View>
         </TouchableOpacity>
 
         {/* 4. EXPENSES LIST */}
         <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-           <View style={styles.cardHeader}>
-             <Text style={[styles.cardTitle, { color: colors.text }]}>🛍️ Expenses</Text>
-             <Text style={{ color: colors.warning, fontWeight: '700' }}>Rs. {ordersData.expenses}</Text>
-           </View>
-           {expensesData.length === 0 ? (
-             <Text style={{ textAlign: 'center', padding: 20, color: colors.subText }}>No expenses recorded.</Text>
-           ) : (
-             expensesData.map((item, index) => (
-               <View key={index} style={[styles.listItem, { borderBottomColor: colors.divider }]}>
-                 <View>
-                    <Text style={[styles.itemTitle, { color: colors.text }]}>{item.type}</Text>
-                    <Text style={[styles.itemSub, { color: colors.subText }]}>{item.date}</Text>
-                 </View>
-                 <Text style={[styles.itemValue, { color: colors.warning }]}>Rs. {item.amount}</Text>
-               </View>
-             ))
-           )}
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>🛍️ Expenses</Text>
+            <Text style={{ color: colors.warning, fontWeight: '700' }}>Rs. {ordersData.expenses}</Text>
+          </View>
+          {expensesData.length === 0 ? (
+            <Text style={{ textAlign: 'center', padding: 20, color: colors.subText }}>No expenses recorded.</Text>
+          ) : (
+            expensesData.map((item, index) => (
+              <View key={index} style={[styles.listItem, { borderBottomColor: colors.divider }]}>
+                <View>
+                  <Text style={[styles.itemTitle, { color: colors.text }]}>{item.type}</Text>
+                  <Text style={[styles.itemSub, { color: colors.subText }]}>{item.date}</Text>
+                </View>
+                <Text style={[styles.itemValue, { color: colors.warning }]}>Rs. {item.amount}</Text>
+              </View>
+            ))
+          )}
         </View>
 
         <View style={{ height: 40 }} />
@@ -576,20 +590,34 @@ export default function AdminDashboard() {
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <FlatList
-              data={modalData.sort((a,b) => (a.status === 'pending' ? -1 : 1))}
+              data={modalData.sort((a, b) => (a.status === 'pending' ? -1 : 1))}
               keyExtractor={(item, idx) => idx.toString()}
               renderItem={({ item }) => (
-                <View style={[styles.orderCard, { backgroundColor: colors.highlightCard, borderColor: colors.border }]}>
-                  <View style={styles.orderCardHeader}>
-                    <Text style={[styles.orderCustomer, { color: colors.text }]}>{item.customer}</Text>
-                    <Text style={{ fontSize: 12, color: item.urgent ? colors.danger : colors.primary, fontWeight: '700' }}>
-                      {item.urgent ? 'URGENT' : 'NORMAL'}
-                    </Text>
+                <TouchableOpacity
+                  onPress={() => { navigation.navigate('Pending'); setModalVisible(false); }}
+                  activeOpacity={0.7}
+                >
+                  <View style={[styles.orderCard, { backgroundColor: colors.highlightCard, borderColor: colors.border }]}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <Image
+                        source={{ uri: item.image }}
+                        style={{ width: 60, height: 60, borderRadius: 30, borderColor: colors.border, borderWidth: 1, marginRight: 12, backgroundColor: colors.divider }}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <View style={styles.orderCardHeader}>
+                          <Text style={[styles.orderCustomer, { color: colors.text }]}>{item.customer}</Text>
+                          <Text style={{ fontSize: 12, color: item.urgent ? colors.danger : colors.primary, fontWeight: '700' }}>
+                            {item.urgent ? 'URGENT' : 'NORMAL'}
+                          </Text>
+                        </View>
+                        <Text style={{ color: colors.subText, fontSize: 12 }}>{item.status.toUpperCase()}</Text>
+                        <Text style={{ color: colors.subText, fontSize: 12 }}>{item.date}</Text>
+                      </View>
+                    </View>
                   </View>
-                  <Text style={{ color: colors.subText, fontSize: 12 }}>{item.status.toUpperCase()} • {item.date}</Text>
-                </View>
+                </TouchableOpacity>
               )}
-              ListEmptyComponent={<Text style={{textAlign: 'center', color: colors.subText, marginTop: 20}}>No orders found.</Text>}
+              ListEmptyComponent={<Text style={{ textAlign: 'center', color: colors.subText, marginTop: 20 }}>No orders found.</Text>}
             />
           </View>
         </View>
@@ -602,7 +630,7 @@ export default function AdminDashboard() {
             <View style={styles.modalHeaderRow}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>Pending Payments</Text>
               <TouchableOpacity onPress={() => setUnpaidDueUserModal(false)}>
-                 <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
               </TouchableOpacity>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -610,17 +638,17 @@ export default function AdminDashboard() {
               data={unpaidDueUser}
               keyExtractor={(item) => item.id}
               renderItem={({ item }) => (
-                <TouchableOpacity 
-                  style={[styles.listItem, { borderBottomColor: colors.divider }]} 
+                <TouchableOpacity
+                  style={[styles.listItem, { borderBottomColor: colors.divider }]}
                   onPress={() => { setSelectedDueUser(item); setPaidInputs({}); setPaymentModalVisible(true); }}
                 >
                   <View>
                     <Text style={[styles.itemTitle, { color: colors.text }]}>{item.name}</Text>
                     <Text style={[styles.itemSub, { color: colors.subText }]}>{item.phone}</Text>
                   </View>
-                  <View style={{alignItems: 'flex-end'}}>
+                  <View style={{ alignItems: 'flex-end' }}>
                     <Text style={[styles.itemValue, { color: colors.danger }]}>Rs. {item.totalDue}</Text>
-                    <Text style={{fontSize: 10, color: colors.primary}}>Tap to Pay ›</Text>
+                    <Text style={{ fontSize: 10, color: colors.primary }}>Tap to Pay ›</Text>
                   </View>
                 </TouchableOpacity>
               )}
@@ -631,41 +659,75 @@ export default function AdminDashboard() {
 
       {/* --- PAYMENT ENTRY MODAL --- */}
       <Modal visible={paymentModalVisible} transparent animationType="slide" onRequestClose={() => setPaymentModalVisible(false)}>
-         <View style={styles.modalOverlay}>
-            <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-               <Text style={[styles.modalTitle, { color: colors.text, marginBottom: 15 }]}>Receiving Payment</Text>
-               <Text style={{color: colors.subText, marginBottom: 20}}>Enter amount for {selectedDueUser?.name}</Text>
-               
-               <ScrollView style={{maxHeight: 300}}>
-                 {selectedDueUser?.orders.map((order, idx) => (
-                   <View key={order.id} style={{marginBottom: 15}}>
-                      <Text style={{color: colors.text, fontSize: 14, marginBottom: 5}}>
-                        Order #{idx+1} ({order.orderType}) - Due: <Text style={{fontWeight: 'bold'}}>Rs.{order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid}</Text>
-                      </Text>
-                      <TextInput 
-                        style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
-                        placeholder="Enter Amount"
-                        placeholderTextColor={colors.placeholder}
-                        keyboardType="numeric"
-                        value={paidInputs[order.id] || ''}
-                        onChangeText={(t) => {
-                           const max = Number(order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid || 0);
-                           if(Number(t) > max) return;
-                           setPaidInputs(p => ({...p, [order.id]: t}));
-                        }}
-                      />
-                   </View>
-                 ))}
-               </ScrollView>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            <Text style={[styles.modalTitle, { color: colors.text, marginBottom: 15 }]}>Receiving Payment</Text>
+            <Text style={{ color: colors.subText, marginBottom: 20 }}>Enter amount for {selectedDueUser?.name}</Text>
 
-               <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={handlePaymentUpdate}>
-                 <Text style={styles.primaryButtonText}>Confirm Payment</Text>
-               </TouchableOpacity>
-               <TouchableOpacity style={{alignItems: 'center', marginTop: 15}} onPress={() => setPaymentModalVisible(false)}>
-                 <Text style={{color: colors.subText}}>Cancel</Text>
-               </TouchableOpacity>
+            <ScrollView style={{ maxHeight: 300 }}>
+              {selectedDueUser?.orders.map((order, idx) => (
+                <View key={order.id} style={{ marginBottom: 15 }}>
+                  <Text style={{ color: colors.text, fontSize: 14, marginBottom: 5 }}>
+                    Order #{idx + 1} ({order.orderType}) - Due: <Text style={{ fontWeight: 'bold' }}>Rs.{order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid}</Text>
+                  </Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
+                    placeholder="Enter Amount"
+                    placeholderTextColor={colors.placeholder}
+                    keyboardType="numeric"
+                    value={paidInputs[order.id] || ''}
+                    onChangeText={(t) => {
+                      const max = Number(order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid || 0);
+                      if (Number(t) > max) return;
+                      setPaidInputs(p => ({ ...p, [order.id]: t }));
+                    }}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+
+            <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={handlePaymentUpdate}>
+              <Text style={styles.primaryButtonText}>Confirm Payment</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={{ alignItems: 'center', marginTop: 15 }} onPress={() => setPaymentModalVisible(false)}>
+              <Text style={{ color: colors.subText }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* --- SETUP REQUIRED MODAL --- */}
+      <Modal visible={setupModalVisible} transparent animationType="slide" onRequestClose={() => { }}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            <View style={{ alignItems: 'center', marginBottom: 15 }}>
+              <Text style={{ fontSize: 40, marginBottom: 10 }}>⚠️</Text>
+              <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Setup Required</Text>
+              <Text style={{ color: colors.subText, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
+                Please complete your shop configuration to use the app effectively. The following items are missing:
+              </Text>
             </View>
-         </View>
+
+            <View style={{ backgroundColor: colors.highlightCard, borderRadius: 10, padding: 15, marginBottom: 20 }}>
+              {missingFeatures.map((item, idx) => (
+                <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+                  <Text style={{ color: colors.danger, marginRight: 8, fontSize: 16 }}>•</Text>
+                  <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>{item}</Text>
+                </View>
+              ))}
+            </View>
+
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: colors.primary, marginTop: 0 }]}
+              onPress={() => {
+                setSetupModalVisible(false),
+                  navigation.navigate('Profile');
+              }}
+            >
+              <Text style={styles.primaryButtonText}>OK, I'll Add Them</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       </Modal>
 
     </SafeAreaView>
@@ -675,20 +737,20 @@ export default function AdminDashboard() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollContent: { padding: 16 },
-  
+
   // Cards
   card: { borderRadius: 16, padding: 20, marginBottom: 20, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 12, elevation: 5 },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
   cardTitle: { fontSize: 18, fontWeight: '700' },
   cardBody: { marginTop: 10 },
   hiddenText: { textAlign: 'center', fontStyle: 'italic', marginVertical: 10 },
-  
+
   // Stats
   statRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
   statLabel: { fontSize: 15 },
   statValue: { fontSize: 16, fontWeight: '700' },
   divider: { height: 1, width: '100%', marginVertical: 10 },
-  
+
   // Grid
   statsGrid: { flexDirection: 'row', justifyContent: 'space-between' },
   gridItem: { alignItems: 'center', flex: 1 },
@@ -719,9 +781,9 @@ const styles = StyleSheet.create({
   modalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   modalTitle: { fontSize: 20, fontWeight: '700' },
   closeX: { fontSize: 24, fontWeight: '400' },
-  
+
   // Order Cards in Modal
-  orderCard: { padding: 12, borderRadius: 8, marginBottom: 10, borderWidth: 1 },
+  orderCard: { padding: 10, borderRadius: 8, marginBottom: 10, borderWidth: 1, width: '100%' },
   orderCardHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 5 },
   orderCustomer: { fontWeight: '700', fontSize: 15 },
 

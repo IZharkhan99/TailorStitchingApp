@@ -75,6 +75,7 @@ const PendingOrder = ({ navigation, route }) => {
 
   // Toggle states within modal
   const [showGarment, setShowGarment] = useState({});
+  const [expandedOrders, setExpandedOrders] = useState({});
 
   // --- DATA SYNC ---
   useEffect(() => {
@@ -162,6 +163,19 @@ const PendingOrder = ({ navigation, route }) => {
   useEffect(() => {
     applyFilter(search, orders);
   }, [search, orders]);
+
+  // --- RESET EXPANSION STATE ON CUSTOMER SELECT ---
+  useEffect(() => {
+    if (selectedCustomer) {
+      setShowGarment({});
+      // If only one order, expand it by default. Otherwise, collapse all.
+      if (selectedCustomer.orders && selectedCustomer.orders.length === 1) {
+        setExpandedOrders({ [selectedCustomer.orders[0].id]: true });
+      } else {
+        setExpandedOrders({});
+      }
+    }
+  }, [selectedCustomer]);
 
   // --- ACTIONS ---
   
@@ -251,8 +265,8 @@ const PendingOrder = ({ navigation, route }) => {
     setActionOrder(null);
     setSelectedCustomer(null);
     
-    navigation.navigate('Main', {
-      screen: 'Add',
+    navigation.navigate('Main', { 
+      screen: 'Add', 
       params: { orderDetails },
     });
   };
@@ -373,86 +387,115 @@ const PendingOrder = ({ navigation, route }) => {
                 </View>
 
                 {/* Orders List */}
-                {selectedCustomer.orders.map((order, idx) => (
-                  <View 
-                    key={idx} 
-                    style={[styles.orderCard, { 
-                      backgroundColor: order.orderType === 'Urgent' ? (isDark ? '#3E1818' : '#FFF0F0') : colors.inputBg,
-                      borderColor: order.orderType === 'Urgent' ? colors.urgent : colors.border
-                    }]}
-                  >
-                    {/* Order Header */}
-                    <View style={styles.orderHeader}>
-                        <Text style={[styles.designType, { color: colors.text }]}>{order.design?.designType || 'Custom Design'}</Text>
-                        <View style={[styles.statusBadge, { backgroundColor: order.orderType === 'Urgent' ? colors.urgent : colors.success }]}>
-                            <Text style={styles.statusText}>{order.orderType}</Text>
-                        </View>
-                    </View>
-
-                    <Text style={[styles.orderDetailText, { color: colors.subText }]}>Cloth: <Text style={{color: colors.text}}>{order.clothType}</Text></Text>
-                    <Text style={[styles.orderDetailText, { color: colors.subText }]}>Date: <Text style={{color: colors.text}}>{order.orderAt}</Text></Text>
-                    {order.additionalInstructions ? (
-                         <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>Note: {order.additionalInstructions}</Text>
-                    ) : null}
-
-                    {/* Measurements - SHOWN BY DEFAULT */}
-                    <View style={styles.measurementsContainer}>
-                        <Text style={[styles.sectionTitle, { color: colors.primary }]}>Measurements</Text>
-                        <View style={styles.measurementGrid}>
-                             {order.design?.measurements?.map((m, i) => (
-                                 <View key={i} style={[styles.measurementBox, { backgroundColor: colors.card }]}>
-                                      <View style={styles.mIconRow}>
-                                          <AppIcons name={m.iconName || 'no'} style={{ width: 18, height: 18, opacity: 0.5 }} />
-                                          <Text style={[styles.mLabel, {color: colors.subText}]}>{m.fieldName}</Text>
-                                      </View>
-                                      <Text style={[styles.mValue, {color: colors.text}]}>
-                                          {m.x || '0'}
-                                          {(m.y && m.y !== '0') && <Text style={{fontSize: 10, color: colors.subText}}> {m.y}</Text>}
-                                      </Text>
-                                 </View>
-                             ))}
-                        </View>
-                    </View>
-
-                    {/* Garment Features Toggle */}
-                    <TouchableOpacity 
-                      onPress={() => setShowGarment(p => ({...p, [order.id]: !p[order.id]}))} 
-                      style={[styles.toggleBtn, { borderColor: colors.border }]}
+                {selectedCustomer.orders.map((order, idx) => {
+                  const isExpanded = expandedOrders[order.id];
+                  return (
+                    <View 
+                      key={idx} 
+                      style={[styles.orderCard, { 
+                        backgroundColor: order.orderType === 'Urgent' ? (isDark ? '#3E1818' : '#FFF0F0') : colors.inputBg,
+                        borderColor: order.orderType === 'Urgent' ? colors.urgent : colors.border
+                      }]}
                     >
-                        <Text style={{color: colors.primary, fontWeight: '600'}}>
-                            {showGarment[order.id] ? 'Hide Details' : 'Show Garment Features'}
-                        </Text>
-                    </TouchableOpacity>
+                      {/* Order Header - Clickable for Collapse/Expand */}
+                      <TouchableOpacity 
+                        activeOpacity={0.7}
+                        onPress={() => setExpandedOrders(prev => ({...prev, [order.id]: !prev[order.id]}))}
+                        style={[styles.orderHeader, { marginBottom: isExpanded ? 8 : 0 }]}
+                      >
+                          <Text style={[styles.designType, { color: colors.text }]}>{order.design?.designType || 'Custom Design'}</Text>
+                          <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                              <View style={[styles.statusBadge, { backgroundColor: order.orderType === 'Urgent' ? colors.urgent : colors.success, marginRight: 8 }]}>
+                                  <Text style={styles.statusText}>{order.orderType}</Text>
+                              </View>
+                              <Text style={{fontSize: 14, color: colors.subText}}>{isExpanded ? '▲' : '▼'}</Text>
+                          </View>
+                      </TouchableOpacity>
 
-                    {showGarment[order.id] && (
-                        <View style={styles.garmentContainer}>
-                            {order.design?.garmentFeatures?.map((f, i) => (
-                                <View key={i} style={[styles.featureRow, { borderBottomColor: colors.divider }]}>
-                                    <Text style={{color: colors.text, fontSize: 13}}>{f.section}:</Text>
-                                    <Text style={{color: colors.subText, fontSize: 13}}>{f.option?.name || 'N/A'}</Text>
-                                </View>
-                            ))}
+                      {/* Collapsible Content */}
+                      {isExpanded && (
+                        <View>
+                          <Text style={[styles.orderDetailText, { color: colors.subText }]}>Cloth: <Text style={{color: colors.text}}>{order.clothType}</Text></Text>
+                          <Text style={[styles.orderDetailText, { color: colors.subText }]}>Date: <Text style={{color: colors.text}}>{order.orderAt}</Text></Text>
+                          {order.additionalInstructions ? (
+                              <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>Note: {order.additionalInstructions}</Text>
+                          ) : null}
+
+                          {/* Measurements - SHOWN BY DEFAULT */}
+                          <View style={styles.measurementsContainer}>
+                              <Text style={[styles.sectionTitle, { color: colors.primary }]}>Measurements</Text>
+                              <View style={styles.measurementGrid}>
+                                  {order.design?.measurements?.map((m, i) => (
+                                      <View key={i} style={[styles.measurementBox, { backgroundColor: colors.card }]}>
+                                            {/* Left Side: Icon & Name */}
+                                            <View style={styles.mIconContainer}>
+                                                <AppIcons name={m.iconName || 'no'} size={50} style={styles.mIcon} />
+                                                <Text style={[styles.mLabel, {color: colors.subText}]} numberOfLines={1}>{m.fieldName}</Text>
+                                            </View>
+                                            
+                                            {/* Right Side: Values */}
+                                            <View style={[styles.mValueRow, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)' }]}>
+                                                <Text style={[styles.mValueMain, {color: colors.text}]}>{m.x || '00'}</Text>
+                                                {(m.y || m.z) && (
+                                                    <View style={styles.mValueStack}>
+                                                        <Text style={[styles.mValueSmall, {color: colors.text}]}>{m.y || '-'}</Text>
+                                                        <View style={[styles.mValueDivider, {backgroundColor: colors.subText}]} />
+                                                        <Text style={[styles.mValueSmall, {color: colors.text}]}>{m.z || '-'}</Text>
+                                                    </View>
+                                                )}
+                                            </View>
+                                      </View>
+                                  ))}
+                              </View>
+                          </View>
+
+                          {/* Garment Features Toggle */}
+                          <TouchableOpacity 
+                            onPress={() => setShowGarment(p => ({...p, [order.id]: !p[order.id]}))} 
+                            style={[styles.toggleBtn, { borderColor: colors.border }]}
+                          >
+                              <Text style={{color: colors.primary, fontWeight: '600'}}>
+                                  {showGarment[order.id] ? 'Hide Details' : 'Show Garment Features'}
+                              </Text>
+                          </TouchableOpacity>
+
+                          {showGarment[order.id] && (
+                              <View style={styles.garmentContainer}>
+                                  {order.design?.garmentFeatures?.map((f, i) => (
+                                      <View key={i} style={[styles.featureRow, { borderBottomColor: colors.divider }]}>
+                                          <Text style={{color: colors.text, fontSize: 13, fontWeight: '600'}}>{f.section}</Text>
+                                          <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                                              {f.option?.iconName ? (
+                                                  <AppIcons name={f.option.iconName} size={50} style={{marginRight: 8}} />
+                                              ) : null}
+                                              <Text style={{color: colors.subText, fontSize: 13}}>{f.option?.name || 'N/A'}</Text>
+                                          </View>
+                                      </View>
+                                  ))}
+                              </View>
+                          )}
+
+                          {/* Actions Row */}
+                          <View style={styles.actionRow}>
+                              <TouchableOpacity 
+                                  style={[styles.primaryAction, { backgroundColor: colors.success }]}
+                                  onPress={() => handleCompleteOrder(order.id, 'InProcess')}
+                              >
+                                  <Text style={styles.btnTextWhite}>Print / Process</Text>
+                              </TouchableOpacity>
+                              
+                              <TouchableOpacity 
+                                  style={[styles.iconAction, { backgroundColor: colors.primary }]}
+                                  onPress={() => setActionOrder(order)}
+                              >
+                                  <Text style={{color: '#FFF', fontWeight: 'bold'}}>•••</Text>
+                              </TouchableOpacity>
+                          </View>
                         </View>
-                    )}
-
-                    {/* Actions Row */}
-                    <View style={styles.actionRow}>
-                        <TouchableOpacity 
-                            style={[styles.primaryAction, { backgroundColor: colors.success }]}
-                            onPress={() => handleCompleteOrder(order.id, 'InProcess')}
-                        >
-                            <Text style={styles.btnTextWhite}>Print / Process</Text>
-                        </TouchableOpacity>
-                        
-                        <TouchableOpacity 
-                            style={[styles.iconAction, { backgroundColor: colors.primary }]}
-                            onPress={() => setActionOrder(order)}
-                        >
-                             <Text style={{color: '#FFF', fontWeight: 'bold'}}>•••</Text>
-                        </TouchableOpacity>
+                      )}
                     </View>
-                  </View>
-                ))}
+                  );
+                })}
               </ScrollView>
             )}
           </View>
@@ -546,15 +589,50 @@ const styles = StyleSheet.create({
   measurementsContainer: { marginTop: 12 },
   sectionTitle: { fontSize: 14, fontWeight: 'bold', marginBottom: 8 },
   measurementGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  measurementBox: { width: '31%', borderRadius: 8, padding: 8, alignItems: 'center', justifyContent: 'center' },
-  mIconRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4, gap: 4 },
-  mLabel: { fontSize: 10 },
-  mValue: { fontSize: 16, fontWeight: 'bold' },
+  
+  // UPDATED MEASUREMENT STYLES
+  measurementBox: { 
+    width: '48%', 
+    borderRadius: 8, 
+    padding: 6, 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    gap: 8 
+  },
+  mIconContainer: { 
+    alignItems: 'center', 
+    width: 50, 
+    justifyContent: 'center' 
+  },
+  mIcon: { 
+    marginBottom: 2, 
+    opacity: 0.9 
+  },
+  mLabel: { 
+    fontSize: 10, 
+    textAlign: 'center', 
+    width: '100%' 
+  },
+  
+  // Measurement Values Styling
+  mValueRow: { 
+    flex: 1, 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    borderRadius: 6, 
+    paddingVertical: 4, 
+    height: '100%' 
+  },
+  mValueMain: { fontSize: 20, fontWeight: 'bold' },
+  mValueStack: { flexDirection: 'column', marginLeft: 6, justifyContent: 'center', alignItems: 'center' },
+  mValueSmall: { fontSize: 11, lineHeight: 12, fontWeight: '600' },
+  mValueDivider: { width: 14, height: 1, marginVertical: 2 },
 
   // Garment & Toggle
   toggleBtn: { marginTop: 12, paddingVertical: 8, borderTopWidth: 1, alignItems: 'center' },
   garmentContainer: { marginTop: 4, paddingHorizontal: 4 },
-  featureRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 0.5 },
+  featureRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 0.5 },
 
   // Actions
   actionRow: { flexDirection: 'row', gap: 8, marginTop: 16 },
