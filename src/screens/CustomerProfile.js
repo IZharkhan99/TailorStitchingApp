@@ -75,7 +75,7 @@ export default function CustomerProfile({ navigation }) {
     try {
       const session = await getUserSession();
       // Handle session structure (object with phone or direct phone string)
-      const uniquePhone = session?.phone || (typeof session === 'string' ? session : null);
+      const uniquePhone = session?.phone;
 
       if (!uniquePhone) {
         console.log('No valid phone found in session');
@@ -112,6 +112,7 @@ export default function CustomerProfile({ navigation }) {
       }
 
       if (fetchedData) {
+        console.log(uniquePhone, "-----------------------", fetchedData);
         setUserData(fetchedData);
       }
     } catch (error) {
@@ -184,13 +185,8 @@ export default function CustomerProfile({ navigation }) {
                 <ActivityIndicator size="small" color={colors.primary} style={{ alignSelf: 'flex-start' }} />
               ) : (
                 <>
-                  <Text style={[styles.nameText, { color: colors.text }]}>{userData?.Name || 'User'}</Text>
-                  <Text style={[styles.phoneText, { color: colors.subText }]}>{userData?.Phone || 'No Phone'}</Text>
-                  {userData?.Address ? (
-                    <Text style={[styles.phoneText, { color: colors.subText, marginTop: 4 }]}>
-                      {userData.Address}
-                    </Text>
-                  ) : null}
+                  <Text style={[styles.nameText, { color: colors.text }]}>{userData?.Name}</Text>
+                  <Text style={[styles.phoneText, { color: colors.subText }]}>{userData?.Phone}</Text>
                 </>
               )}
               <TouchableOpacity

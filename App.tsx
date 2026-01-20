@@ -168,7 +168,6 @@ function App() {
           {/* LocationProvider now executes its logic (Location Alert) */}
           <LocationProvider>
             <Navigation ref={navigationRef} />
-            {/* <View><Text>fshdfsdfsdfsdfsdfsdfsdfsdfsdf</Text></View> */}
           </LocationProvider>
         </AppInitializer>
       </ThemeProvider>

@@ -143,7 +143,6 @@ const OtpVerification = ({ navigation, route }) => {
       if (UsersInfo.Mode === 'changePass') {
         await updateDoc(userRef, {
           Password: UsersInfo.Password,
-          updatedAt: formatDateTime(),
         });
 
         await saveUserSession({
@@ -153,7 +152,7 @@ const OtpVerification = ({ navigation, route }) => {
 
         await login({ phone: UsersInfo.Phone, role: UsersInfo.Role });
         Alert.alert('Success', 'Password updated successfully!');
-      } 
+      }
       else if (UsersInfo.Mode === 'register') {
         // New registration
         let userDoc = {
@@ -172,7 +171,6 @@ const OtpVerification = ({ navigation, route }) => {
           },
           Role: UsersInfo.Role,
           createdAt: formatDateTime(),
-          //profilePicture: false,
           OneSignalId: oneSignalId || null,
           PushToken: pushToken || null,
         };
@@ -180,7 +178,7 @@ const OtpVerification = ({ navigation, route }) => {
         if (UsersInfo.Role === 'Tailor') {
           userDoc = {
             ...userDoc,
-            Permission: false,
+            profilePicture: false,
             costList: false,
             garmentsFeature: false,
             measurementFeature: false,
@@ -196,8 +194,8 @@ const OtpVerification = ({ navigation, route }) => {
         });
 
         await login({ phone: userDoc.Phone, role: userDoc.Role });
-        //Alert.alert('Success', 'Registration completed!');
-      } 
+        Alert.alert('Success', 'Registration completed!');
+      }
       else {
         Alert.alert('Error', 'Invalid mode provided.');
       }
@@ -235,12 +233,12 @@ const OtpVerification = ({ navigation, route }) => {
               key={index}
               ref={(ref) => (inputs.current[index] = ref)}
               style={[
-                styles.otpInput, 
+                styles.otpInput,
                 error && styles.inputError,
-                { 
-                  backgroundColor: colors.inputBg, 
-                  borderColor: colors.border, 
-                  color: colors.text 
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.border,
+                  color: colors.text
                 }
               ]}
               keyboardType="number-pad"

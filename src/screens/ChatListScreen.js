@@ -14,10 +14,8 @@ import {
   Dimensions,
   Alert
 } from 'react-native';
-// Replace top-level getFirestore import with db from config
 import { db } from '../Firebase/FirebaseConfig';
 
-// Remove these imports from 'firebase/firestore' if they are unused, or keep the named ones
 import {
   collection,
   query,
@@ -25,33 +23,18 @@ import {
   onSnapshot,
   doc,
   getDocs,
-  updateDoc,
-  getDocsFromCache,
-  getDocsFromServer,
-  getDoc
+  updateDoc
 } from 'firebase/firestore';
 
-// ... other imports ...
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import { useNavigation } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 
 const { width, height } = Dimensions.get('window');
-// const db = getFirestore(); // REMOVED
 
-
-// --- Helper: Cache First Strategy ---
-const fetchDocsSmart = async (queryRef) => {
-  try {
-    const snapshot = await getDocsFromCache(queryRef);
-    if (snapshot.empty) {
-      throw new Error('Cache empty');
-    }
-    return snapshot;
-  } catch (e) {
-    console.log('Fetching from server (Cache miss or error)...');
-    return await getDocsFromServer(queryRef);
-  }
+const icons = {
+  search: require('../Resource/search.png'),
+  close: require('../Resource/Close.png'),
 };
 
 export default function ChatListScreen() {
@@ -79,30 +62,65 @@ export default function ChatListScreen() {
   };
 
   // State
-  const [loading, setLoading] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [customers, setCustomers] = useState([]);
   const [filteredCustomers, setFilteredCustomers] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [mainSearch, setMainSearch] = useState('');
   const [chats, setChats] = useState([]);
   const [session, setSession] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   // --- Initialization & Listeners ---
   useEffect(() => {
     let unsubscribeChats = null;
+    let unsubscribeCustomers = null;
     const messageListeners = {};
+
+    // Track loaded chat IDs to ensure we only hide loader when data is ready
+    const loadedChatIds = new Set();
+    let initialLoadComplete = false;
 
     const initChatListeners = async () => {
       try {
         const userSession = await getUserSession();
-        if (!userSession) return;
+        if (!userSession) {
+          setIsLoading(false);
+          return;
+        }
         setSession(userSession);
+
+        // --- REAL-TIME CUSTOMERS LISTENER ---
+        // Ensures name and image are fetched from UsersData/{phone}/Customers
+        const customersRef = collection(db, 'UsersData', userSession.phone, 'Customers');
+        unsubscribeCustomers = onSnapshot(customersRef, (snapshot) => {
+          const list = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+          setCustomers(list);
+          // Note: filteredCustomers will be updated by the useEffect dependency on [customers]
+        }, (error) => {
+          console.log('Error listening to customers:', error);
+        });
 
         const chatsRef = collection(db, 'Chats');
         // Listener 1: Get Chats where user is a participant
         const q = query(chatsRef, where('users', 'array-contains', userSession.phone));
 
         unsubscribeChats = onSnapshot(q, (snapshot) => {
+          // If no chats, stop loading immediately and clear state
+          if (snapshot.empty) {
+            setIsLoading(false);
+            initialLoadComplete = true;
+            setChats([]);
+            Object.keys(messageListeners).forEach(key => {
+              if (messageListeners[key]) messageListeners[key]();
+              delete messageListeners[key];
+            });
+            return;
+          }
+
+          // Capture IDs in this snapshot to check against loaded IDs
+          const currentSnapshotIds = snapshot.docs.map(d => d.id);
+
           snapshot.docChanges().forEach((change) => {
             if (change.type === 'removed') {
               // Handle chat removal if necessary
@@ -123,8 +141,7 @@ export default function ChatListScreen() {
 
             const messagesRef = collection(db, 'Chats', chatData.id, 'messages');
 
-            // Listener 2: Nested listener for last message (Maintain Logic)
-            // Note: In a fully optimized app, 'lastMessage' should be on the chat doc to avoid this.
+            // Listener 2: Nested listener for last message
             const unsubscribeMessages = onSnapshot(messagesRef, (msgSnapshot) => {
               const messages = msgSnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
 
@@ -147,7 +164,6 @@ export default function ChatListScreen() {
                   lastMessage,
                   lastTimestamp,
                   unreadCount,
-                  // Store userDetails fallback if needed
                   otherUserPhone: chatData.users.find(u => u !== userSession.phone)
                 };
 
@@ -158,13 +174,27 @@ export default function ChatListScreen() {
                 }
                 return [...prev, updatedChat];
               });
+
+              // Check if we can stop loading (only for initial load)
+              if (!initialLoadComplete) {
+                loadedChatIds.add(chatData.id);
+                const allLoaded = currentSnapshotIds.every(id => loadedChatIds.has(id));
+                if (allLoaded) {
+                  setIsLoading(false);
+                  initialLoadComplete = true;
+                }
+              }
             });
 
             messageListeners[chatData.id] = unsubscribeMessages;
           });
+        }, (error) => {
+          console.log('Error listening to chats:', error);
+          setIsLoading(false);
         });
       } catch (error) {
         console.error("Error initializing chats:", error);
+        setIsLoading(false);
       }
     };
 
@@ -173,30 +203,14 @@ export default function ChatListScreen() {
     // Cleanup
     return () => {
       if (unsubscribeChats) unsubscribeChats();
+      if (unsubscribeCustomers) unsubscribeCustomers();
       Object.values(messageListeners).forEach(unsub => unsub());
     };
   }, []);
 
   // --- Actions ---
-  const fetchCustomers = async () => {
-    try {
-      setLoading(true);
-      if (!session?.phone) return;
-
-      const customersRef = collection(db, 'UsersData', session.phone, 'Customers');
-      // Optimized: Use smart cache fetch
-      const snapshot = await fetchDocsSmart(customersRef);
-
-      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setCustomers(list);
-      setFilteredCustomers(list);
-      setModalVisible(true);
-    } catch (error) {
-      console.error('Error fetching customers:', error);
-      Alert.alert('Error', 'Failed to fetch customers. Please check your connection.');
-    } finally {
-      setLoading(false);
-    }
+  const openNewChatModal = () => {
+    setModalVisible(true);
   };
 
   const openChat = async (customerOrChatUser) => {
@@ -255,6 +269,27 @@ export default function ChatListScreen() {
       );
     }
   }, [searchQuery, customers]);
+
+  const getDisplayChats = () => {
+    let list = chats;
+    if (mainSearch.trim()) {
+      const lower = mainSearch.toLowerCase();
+      list = list.filter(chat => {
+        if (!session) return false;
+        const otherPhone = chat.users.find(u => u !== session.phone);
+        // Try to find rich data in local customer list if available, else fallback to chat data
+        const matchedCustomer = customers.find(c => c.phone === otherPhone || c.id === otherPhone);
+        const otherUser = matchedCustomer || chat.userDetails?.[otherPhone] || { name: otherPhone };
+
+        const name = (otherUser.name || '').toLowerCase();
+        const phone = (otherPhone || '').toLowerCase();
+        return name.includes(lower) || phone.includes(lower);
+      });
+    }
+    return list.sort((a, b) => (b.lastTimestamp?.toDate() || 0) - (a.lastTimestamp?.toDate() || 0));
+  };
+
+  const displayChats = getDisplayChats();
 
   // --- Render Items ---
   const renderCustomerItem = ({ item }) => (
@@ -319,7 +354,7 @@ export default function ChatListScreen() {
     );
   };
 
-  // --- Render Main ---
+
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
@@ -328,25 +363,51 @@ export default function ChatListScreen() {
         <Text style={[styles.headerTitle, { color: colors.text }]}>Messages</Text>
       </View>
 
-      <FlatList
-        data={chats.sort((a, b) => (b.lastTimestamp?.toDate() || 0) - (a.lastTimestamp?.toDate() || 0))}
-        keyExtractor={item => item.id}
-        renderItem={renderChatItem}
-        contentContainerStyle={{ padding: 16, paddingBottom: 80 }}
-        ListEmptyComponent={
-          <View style={styles.centerEmpty}>
-            <Text style={{ color: colors.subText }}>No conversations yet.</Text>
+      {/* Search Bar */}
+      <View style={styles.searchHeaderContainer}>
+        <View style={[styles.searchBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+          <Image source={icons.search} style={[styles.searchIcon, { tintColor: colors.subText }]} />
+          <TextInput
+            style={[styles.headerSearchInput, { color: colors.text }]}
+            placeholder="Search chats..."
+            placeholderTextColor={colors.placeholder}
+            value={mainSearch}
+            onChangeText={setMainSearch}
+          />
+          {mainSearch.length > 0 && (
+            <TouchableOpacity onPress={() => setMainSearch('')}>
+              <Image source={icons.close} style={[styles.clearIcon, { tintColor: colors.subText }]} />
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+
+      {
+        isLoading ? (
+          <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' }]}>
+            <ActivityIndicator size="large" color={colors.primary} />
           </View>
-        }
-      />
+        ) :
+          <FlatList
+            data={displayChats}
+            keyExtractor={item => item.id}
+            renderItem={renderChatItem}
+            contentContainerStyle={{ padding: 16, paddingBottom: 80 }}
+            ListEmptyComponent={
+              <View style={styles.centerEmpty}>
+                <Text style={{ color: colors.subText }}>No conversations yet.</Text>
+              </View>
+            }
+          />
+      }
+
 
       {/* FAB for New Chat */}
       <TouchableOpacity
         style={[styles.fab, { backgroundColor: colors.primary, shadowColor: colors.shadow }]}
-        onPress={fetchCustomers}
-        disabled={loading}
+        onPress={openNewChatModal}
       >
-        {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.fabText}>+</Text>}
+        <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
 
       {/* New Chat Modal */}
@@ -403,6 +464,13 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 16, paddingVertical: 12 },
   headerTitle: { fontSize: 28, fontWeight: '700' },
   centerEmpty: { alignItems: 'center', marginTop: 50 },
+
+  // Search Header Styles
+  searchHeaderContainer: { paddingHorizontal: 16, paddingBottom: 10 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', height: 44, borderRadius: 10, paddingHorizontal: 12, borderWidth: 1 },
+  searchIcon: { width: 18, height: 18, marginRight: 8 },
+  headerSearchInput: { flex: 1, fontSize: 16, height: '100%', padding: 0 },
+  clearIcon: { width: 16, height: 16, opacity: 0.6 },
 
   // Card Styles (Matching Reference)
   card: { borderRadius: 16, marginBottom: 12, padding: 12, shadowOpacity: 0.1, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 3 },

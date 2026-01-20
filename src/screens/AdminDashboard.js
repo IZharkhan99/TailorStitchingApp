@@ -76,6 +76,10 @@ export default function AdminDashboard() {
   const [setupModalVisible, setSetupModalVisible] = useState(false);
   const [missingFeatures, setMissingFeatures] = useState([]);
 
+  // Permission Alert State
+  const [permissionModalVisible, setPermissionModalVisible] = useState(false);
+  const [currentUserData, setCurrentUserData] = useState(null);
+
   const [ordersData, setOrdersData] = useState({
     total: 0, complete: 0, pending: 0, normalComplete: 0,
     urgentComplete: 0, urgentPending: 0, totalUrgent: 0,
@@ -195,6 +199,17 @@ export default function AdminDashboard() {
       return await getDocsFromServer(queryRef);
     }
   };
+  const parseCreatedAt = (createdAtStr) => {
+    // Example: "20/01/2025 4:23 PM"
+    const [datePart, timePart, ampm] = createdAtStr.split(" "); // ["20/01/2025", "4:23", "PM"]
+    const [day, month, year] = datePart.split("/").map(Number); // 20, 01, 2025
+    let [hour, minute] = timePart.split(":").map(Number);
+
+    if (ampm.toUpperCase() === "PM" && hour < 12) hour += 12;
+    if (ampm.toUpperCase() === "AM" && hour === 12) hour = 0;
+
+    return new Date(year, month - 1, day, hour, minute); // JS Date
+  };
 
   const fetchUserData = async () => {
     const session = await getUserSession();
@@ -208,11 +223,25 @@ export default function AdminDashboard() {
 
       if (snap?.exists()) {
         const user = snap.data();
+        setCurrentUserData(user);
         if (user.Role === 'Tailor') {
           const missing = [];
+          const permissionDate = parseCreatedAt(user.createdAt);
+          const now = new Date();
+          // Add 2 months to permission date
+          const expiryDate = new Date(permissionDate);
+          expiryDate.setMonth(expiryDate.getMonth() + 2);
+
+          if (now > expiryDate) {
+            console.log("🚨 Permission expired! Show alert");
+            setPermissionModalVisible(true);
+          } else {
+            console.log("✅ Permission is still valid");
+          }
           if (!user.garmentsFeature) missing.push("Garment Features");
           if (!user.measurementFeature) missing.push("Measurement Templates");
           if (!user.costList) missing.push("Cost List");
+          if (!user.profilePicture) missing.push("Profile Picture");
 
           if (missing.length > 0) {
             setMissingFeatures(missing);
@@ -448,9 +477,17 @@ export default function AdminDashboard() {
           {showAmount ? (
             <View style={styles.cardBody}>
               {renderStatRow("Total Revenue", `Rs. ${ordersData.paidAmount}`, colors.primary)}
-              <TouchableOpacity onPress={fetchUnpaidUsers}>
-                {renderStatRow("Unpaid Due (Tap to View)", `Rs. ${ordersData.unpaidAmount}`, colors.danger)}
+              <TouchableOpacity
+                disabled={ordersData.unpaidAmount <= 0}
+                onPress={() => fetchUnpaidUsers()}
+              >
+                {renderStatRow(
+                  "Unpaid Due (Tap to View)",
+                  `Rs. ${ordersData.unpaidAmount}`,
+                  colors.danger
+                )}
               </TouchableOpacity>
+
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
               {renderStatRow("Total Expenses", `Rs. ${ordersData.expenses}`, colors.warning)}
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -517,6 +554,7 @@ export default function AdminDashboard() {
         <TouchableOpacity
           style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}
           onPress={() => { setModalTitle('Detailed Orders'); setModalVisible(true); }}
+          disabled={ordersData.total <= 0}
         >
           <View style={styles.cardHeader}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>Order Statistics</Text>
@@ -628,7 +666,7 @@ export default function AdminDashboard() {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
             <View style={styles.modalHeaderRow}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>Pending Payments</Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>{modalTitle}</Text>
               <TouchableOpacity onPress={() => setUnpaidDueUserModal(false)}>
                 <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
               </TouchableOpacity>
@@ -725,6 +763,30 @@ export default function AdminDashboard() {
               }}
             >
               <Text style={styles.primaryButtonText}>OK, I'll Add Them</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* --- PERMISSION EXPIRED MODAL --- */}
+      <Modal visible={permissionModalVisible} transparent animationType="fade" onRequestClose={() => { }}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg, alignItems: 'center', paddingVertical: 30 }]}>
+            <Text style={{ fontSize: 50, marginBottom: 15 }}>🔒</Text>
+            <Text style={[styles.modalTitle, { color: colors.danger, fontSize: 22, marginBottom: 10 }]}>Access Expired</Text>
+            <Text style={{ textAlign: 'center', color: colors.subText, fontSize: 15, lineHeight: 22, marginBottom: 25 }}>
+              Your 2-month free trial period has ended. Please contact the administrator to renew your subscription and continue using the services.
+            </Text>
+
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: colors.danger, width: '100%', marginTop: 0 }]}
+              onPress={() => {
+                const msg = `Name: ${currentUserData?.Name || ''}\nPhone: ${currentUserData?.Phone || ''}\nAddress: ${currentUserData?.Address || ''}`;
+                const url = `whatsapp://send?phone=+923447939994&text=${encodeURIComponent(msg)}`;
+                Linking.openURL(url).catch(() => Alert.alert('Error', 'WhatsApp not installed'));
+              }}
+            >
+              <Text style={styles.primaryButtonText}>Contact Support</Text>
             </TouchableOpacity>
           </View>
         </View>

@@ -69,7 +69,7 @@ const BlinkingDot = ({ color }) => {
   return (
     <Animated.View
       style={{
-        width:10,
+        width: 10,
         height: 10,
         borderRadius: 6,
         backgroundColor: color,
@@ -135,7 +135,7 @@ export default function ProfileScreen({ navigation }) {
       const app = getApp();
       const db = getFirestore(app);
       const colRef = collection(db, 'UsersData', uniquePhone, 'CostList');
-      
+
       let snapshot;
       try {
         // 1. Attempt to read from cache first
@@ -156,14 +156,14 @@ export default function ProfileScreen({ navigation }) {
       console.error('Error fetching cost list:', error);
       // If server also fails (offline and no cache), use standard getDocs as final fallback
       try {
-         const session = await getUserSession();
-         const db = getFirestore();
-         const colRef = collection(db, 'UsersData', session?.phone, 'CostList');
-         const snapshot = await getDocs(colRef);
-         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-         setCostList(data);
+        const session = await getUserSession();
+        const db = getFirestore();
+        const colRef = collection(db, 'UsersData', session?.phone, 'CostList');
+        const snapshot = await getDocs(colRef);
+        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        setCostList(data);
       } catch (finalError) {
-         console.error('Final fallback failed', finalError);
+        console.error('Final fallback failed', finalError);
       }
     } finally {
       setLoadingCostList(false);
@@ -176,34 +176,34 @@ export default function ProfileScreen({ navigation }) {
       const uniquePhone = session?.phone;
       const db = getFirestore();
       const userDocRef = doc(db, 'UsersData', uniquePhone);
-      
+
       let userSnap;
       try {
         // 1. Try Cache
         userSnap = await getDocsFromCache(userDocRef); // Note: getDocsFromCache works on queries usually, for single doc use query
       } catch (e) {
-         // Proceed to server
+        // Proceed to server
       }
 
       // Reverting to standard get() pattern with source options isn't directly exposed 
       // in the simplified SDK imports provided, so we simulate via standard getDocs query 
       // or standard get() which handles persistence automatically. 
       // However, to strictly follow instructions:
-      
+
       try {
-          // Construct a query for the single doc to use cache method
-          const q = query(collection(db, 'UsersData'), where('Phone', '==', uniquePhone));
-          const querySnap = await getDocsFromCache(q);
-          if (!querySnap.empty) {
-              setuserData(querySnap.docs[0].data());
-              return;
-          }
-          throw new Error("Cache miss for user");
+        // Construct a query for the single doc to use cache method
+        const q = query(collection(db, 'UsersData'), where('Phone', '==', uniquePhone));
+        const querySnap = await getDocsFromCache(q);
+        if (!querySnap.empty) {
+          setuserData(querySnap.docs[0].data());
+          return;
+        }
+        throw new Error("Cache miss for user");
       } catch (e) {
-           const serverSnap = await getDocsFromServer(userDocRef);
-           if (serverSnap.exists()) {
-             setuserData(serverSnap.data());
-           }
+        const serverSnap = await getDocsFromServer(userDocRef);
+        if (serverSnap.exists()) {
+          setuserData(serverSnap.data());
+        }
       }
     } catch (error) {
       console.error('Error fetching user data:', error);
@@ -314,28 +314,28 @@ export default function ProfileScreen({ navigation }) {
     const session = await getUserSession();
     const uniquePhone = session?.phone;
     if (!uniquePhone) return;
-    
+
     const app = getApp();
     const db = getFirestore(app);
     const colRef = collection(db, 'UsersData', uniquePhone, 'CostList');
-    
+
     // Check cache first for existing setup
     let snapshot;
     try {
-        snapshot = await getDocsFromCache(query(colRef, limit(1)));
-    } catch(e) {
-        snapshot = await getDocsFromServer(query(colRef, limit(1)));
+      snapshot = await getDocsFromCache(query(colRef, limit(1)));
+    } catch (e) {
+      snapshot = await getDocsFromServer(query(colRef, limit(1)));
     }
 
     if (snapshot.empty) {
       // If truly empty (checked server), initialize
       const serverSnap = await getDocsFromServer(query(colRef, limit(1)));
-      if(serverSnap.empty) {
-          await addDoc(colRef, { type: 'Small', amount: 0 });
-          await addDoc(colRef, { type: 'Middle', amount: 0 });
-          await addDoc(colRef, { type: 'Large', amount: 0 });
-          const userDocRef = doc(db, 'UsersData', uniquePhone);
-          await updateDoc(userDocRef, { costList: true });
+      if (serverSnap.empty) {
+        await addDoc(colRef, { type: 'Small', amount: 0 });
+        await addDoc(colRef, { type: 'Middle', amount: 0 });
+        await addDoc(colRef, { type: 'Large', amount: 0 });
+        const userDocRef = doc(db, 'UsersData', uniquePhone);
+        await updateDoc(userDocRef, { costList: true });
       }
     }
     fetchCostList();
@@ -370,12 +370,12 @@ export default function ProfileScreen({ navigation }) {
       activeOpacity={0.7}
       onPress={onPress}
     >
-      
+
       <View style={styles.iconContainer}>
         {typeof icon === 'string' ? (
-           <Text style={{ fontSize: 20 }}>{icon}</Text>
+          <Text style={{ fontSize: 20 }}>{icon}</Text>
         ) : (
-           <Image source={icon} style={[styles.settingIconImage, { tintColor: isDestructive ? colors.danger : colors.primary }]} />
+          <Image source={icon} style={[styles.settingIconImage, { tintColor: isDestructive ? colors.danger : colors.primary }]} />
         )}
       </View>
       <Text style={[styles.settingText, { color: isDestructive ? colors.danger : colors.text, fontWeight: isDestructive ? '600' : '400' }]}>
@@ -391,20 +391,22 @@ export default function ProfileScreen({ navigation }) {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
+
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
+
         {/* Profile Header */}
         <View style={[styles.profileCard, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <View style={styles.profileHeader}>
-           
+
             <Image
               source={userData?.Image ? { uri: userData.Image } : profileImage}
               style={[styles.avatar, { borderColor: colors.border }]}
             />
             <View style={styles.profileInfo}>
-              <Text style={[styles.nameText, { color: colors.text }]}>{userData.Name || 'User'}</Text>
-              <Text style={[styles.phoneText, { color: colors.subText }]}>{userData.Phone || 'Loading...'}</Text>
+              <Text style={[styles.nameText, { color: colors.text }]}>
+                {userData.Name?.length > 20 ? userData.Name.slice(0, 20) + '...' : userData.Name}
+              </Text>
+              <Text style={[styles.phoneText, { color: colors.subText }]}>{userData.Phone}</Text>
               <TouchableOpacity
                 style={styles.viewProfileBtn}
                 onPress={() => navigation.navigate('EditProfile', { userData: userData })}
@@ -412,7 +414,7 @@ export default function ProfileScreen({ navigation }) {
                 <Text style={[styles.viewProfileText, { color: colors.primary }]}>Edit Profile</Text>
               </TouchableOpacity>
             </View>
-             {(!userData.Name || !userData.Image) && (
+            {(!userData.Name || !userData.Image) && (
               <BlinkingDot color={colors.danger} />
             )}
           </View>
@@ -421,39 +423,39 @@ export default function ProfileScreen({ navigation }) {
         {/* Section: Preferences */}
         <Text style={[styles.sectionHeader, { color: colors.subText }]}>PREFERENCES</Text>
         <View style={[styles.sectionContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-            <SettingItem 
-                icon={isDark ? '🌙' : '☀︎'} 
-                title={isDark ? 'Dark Mode' : 'Light Mode'} 
-                onPress={toggleTheme}
-                rightElement={
-                    <Switch
-                        value={isDark}
-                        onValueChange={toggleTheme}
-                        trackColor={{ false: '#D1D1D6', true: colors.primary }}
-                        thumbColor={'#fff'}
-                        ios_backgroundColor="#D1D1D6"
-                    />
-                }
-            />
+          <SettingItem
+            icon={isDark ? '🌙' : '☀︎'}
+            title={isDark ? 'Dark Mode' : 'Light Mode'}
+            onPress={toggleTheme}
+            rightElement={
+              <Switch
+                value={isDark}
+                onValueChange={toggleTheme}
+                trackColor={{ false: '#D1D1D6', true: colors.primary }}
+                thumbColor={'#fff'}
+                ios_backgroundColor="#D1D1D6"
+              />
+            }
+          />
         </View>
 
         {/* Section: Business */}
         <Text style={[styles.sectionHeader, { color: colors.subText }]}>BUSINESS MANAGEMENT</Text>
         <View style={[styles.sectionContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-          <SettingItem 
-            icon={icons.edit} 
-            title="Cost List" 
-            highlight={userData.costList === false} 
-            onPress={funCostList} 
+          <SettingItem
+            icon={icons.edit}
+            title="Cost List"
+            highlight={userData.costList === false}
+            onPress={funCostList}
           />
           <View style={[styles.separator, { backgroundColor: colors.divider }]} />
           <SettingItem icon="👥" title="Customers" onPress={() => navigation.navigate('Customer')} />
           <View style={[styles.separator, { backgroundColor: colors.divider }]} />
-          <SettingItem 
-            icon="📄" 
-            title="Create Templates" 
+          <SettingItem
+            icon="📄"
+            title="Create Templates"
             highlight={!userData.garmentsFeature || !userData.measurementFeature}
-            onPress={() => navigation.navigate('CreateTemplates')} 
+            onPress={() => navigation.navigate('CreateTemplates')}
           />
           <View style={[styles.separator, { backgroundColor: colors.divider }]} />
           <SettingItem icon="🧾" title="Shop Expenses" onPress={() => navigation.navigate('ShopExpenses')} />
@@ -466,9 +468,9 @@ export default function ProfileScreen({ navigation }) {
         {/* Section: Support */}
         <Text style={[styles.sectionHeader, { color: colors.subText }]}>SUPPORT</Text>
         <View style={[styles.sectionContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-            <SettingItem icon="📖" title="Terms & Conditions" onPress={() => setShowTerms(true)} />
-            <View style={[styles.separator, { backgroundColor: colors.divider }]} />
-            <SettingItem icon="❓" title="FAQs" onPress={() => setShowFAQs(true)} />
+          <SettingItem icon="📖" title="Terms & Conditions" onPress={() => setShowTerms(true)} />
+          <View style={[styles.separator, { backgroundColor: colors.divider }]} />
+          <SettingItem icon="❓" title="FAQs" onPress={() => setShowFAQs(true)} />
         </View>
 
         {/* Logout */}
@@ -477,7 +479,7 @@ export default function ProfileScreen({ navigation }) {
           style={[styles.logoutButton, { backgroundColor: colors.card, shadowColor: colors.shadow, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}
           onPress={confirmLogout}
         >
-          <View style={{flexDirection: 'row', alignItems: 'center'}}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View style={styles.iconContainer}>
               <Text style={{ fontSize: 20, color: colors.danger }}>➜]</Text>
             </View>
@@ -498,12 +500,12 @@ export default function ProfileScreen({ navigation }) {
             <View style={styles.modalHeaderRow}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>Cost List</Text>
               <TouchableOpacity onPress={() => setShowCostListModal(false)} style={styles.closeIconArea}>
-                 <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
               </TouchableOpacity>
             </View>
-            
+
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-            
+
             <View style={{ height: 250 }}>
               {loadingCostList ? (
                 <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 50 }} />
@@ -523,7 +525,7 @@ export default function ProfileScreen({ navigation }) {
                       <View style={styles.costRowRight}>
                         <Text style={[styles.costAmount, { color: colors.primary }]}>Rs. {item.amount}</Text>
                         <TouchableOpacity onPress={() => startEditCost(item)} style={styles.miniEditBtn}>
-                           <Image source={icons.edit} style={{ width: 16, height: 16, tintColor: colors.subText }} />
+                          <Image source={icons.edit} style={{ width: 16, height: 16, tintColor: colors.subText }} />
                         </TouchableOpacity>
                       </View>
                     </TouchableOpacity>
@@ -547,12 +549,12 @@ export default function ProfileScreen({ navigation }) {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
             <View style={styles.modalHeaderRow}>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>{isEditing ? 'Edit Item' : 'Add Item'}</Text>
-                <TouchableOpacity onPress={() => setShowCostModal(false)}>
-                    <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
-                </TouchableOpacity>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>{isEditing ? 'Edit Item' : 'Add Item'}</Text>
+              <TouchableOpacity onPress={() => setShowCostModal(false)}>
+                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+              </TouchableOpacity>
             </View>
-            
+
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
             <View style={styles.formContainer}>
@@ -564,7 +566,7 @@ export default function ProfileScreen({ navigation }) {
                 placeholder="e.g. Urgent Stitching"
                 placeholderTextColor={colors.placeholder}
               />
-              
+
               <Text style={[styles.label, { color: colors.text, marginTop: 15 }]}>Price (Rs)</Text>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
@@ -592,16 +594,16 @@ export default function ProfileScreen({ navigation }) {
           <View style={[styles.modalContent, { width: 280, backgroundColor: colors.modalBg }]}>
             <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Manage Item</Text>
             <Text style={{ textAlign: 'center', color: colors.subText, marginBottom: 20, marginTop: 5 }}>
-                Do you want to delete this cost item?
+              Do you want to delete this cost item?
             </Text>
-            
+
             <TouchableOpacity
               style={[styles.dangerButton, { backgroundColor: '#FFEEED' }]}
               onPress={handleDeleteCost}
             >
               <Text style={[styles.dangerButtonText, { color: colors.danger }]}>Delete</Text>
             </TouchableOpacity>
-            
+
             <TouchableOpacity
               style={[styles.secondaryButton, { marginTop: 10 }]}
               onPress={() => setShowRowActionModal(false)}
@@ -618,16 +620,16 @@ export default function ProfileScreen({ navigation }) {
           <View style={[styles.modalContent, { width: 280, backgroundColor: colors.modalBg }]}>
             <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Log Out</Text>
             <Text style={{ textAlign: 'center', color: colors.subText, marginBottom: 20, marginTop: 5 }}>
-                Are you sure you want to log out?
+              Are you sure you want to log out?
             </Text>
-            
+
             <TouchableOpacity
               style={[styles.dangerButton, { backgroundColor: '#FFEEED' }]}
               onPress={() => { setShowLogoutModal(false); handleLogout(); }}
             >
               <Text style={[styles.dangerButtonText, { color: colors.danger }]}>Log Out</Text>
             </TouchableOpacity>
-            
+
             <TouchableOpacity
               style={[styles.secondaryButton, { marginTop: 10 }]}
               onPress={() => setShowLogoutModal(false)}
@@ -644,23 +646,23 @@ export default function ProfileScreen({ navigation }) {
         { visible: showFAQs, setVisible: setShowFAQs, title: "FAQs", content: "FaqContent" }
       ].map((m, i) => (
         <Modal key={i} visible={m.visible} transparent animationType="slide" onRequestClose={() => m.setVisible(false)}>
-           <View style={styles.fullScreenModal}>
-             <View style={[styles.fullScreenModalContent, { backgroundColor: colors.modalBg }]}>
-                <View style={styles.modalHeaderRow}>
-                    <Text style={[styles.modalTitle, { color: colors.text }]}>{m.title}</Text>
-                    <TouchableOpacity onPress={() => m.setVisible(false)} style={styles.roundCloseBtn}>
-                        <Text style={{color: '#fff', fontWeight: 'bold'}}>✕</Text>
-                    </TouchableOpacity>
-                </View>
-                <ScrollView contentContainerStyle={{ padding: 20 }}>
-                    {m.content === "TermsContent" ? (
-                        <TermsText color={colors.text} />
-                    ) : (
-                        <FaqText color={colors.text} />
-                    )}
-                </ScrollView>
-             </View>
-           </View>
+          <View style={styles.fullScreenModal}>
+            <View style={[styles.fullScreenModalContent, { backgroundColor: colors.modalBg }]}>
+              <View style={styles.modalHeaderRow}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>{m.title}</Text>
+                <TouchableOpacity onPress={() => m.setVisible(false)} style={styles.roundCloseBtn}>
+                  <Text style={{ color: '#fff', fontWeight: 'bold' }}>✕</Text>
+                </TouchableOpacity>
+              </View>
+              <ScrollView contentContainerStyle={{ padding: 20 }}>
+                {m.content === "TermsContent" ? (
+                  <TermsText color={colors.text} />
+                ) : (
+                  <FaqText color={colors.text} />
+                )}
+              </ScrollView>
+            </View>
+          </View>
         </Modal>
       ))}
 
@@ -670,31 +672,31 @@ export default function ProfileScreen({ navigation }) {
 
 // Sub-components for long text to keep main clean
 const TermsText = ({ color }) => (
-    <View>
-      <Text style={[styles.bodyText, { color }]}>
-        <Text style={{ fontWeight: 'bold' }}>Tailor:</Text> Provide services, accept & deliver orders on time.{"\n\n"}
-        <Text style={{ fontWeight: 'bold' }}>Customer:</Text> Place accurate orders with correct measurements.{"\n\n"}
-        <Text style={{ fontWeight: 'bold' }}>Payments:</Text>{"\n"}
-        • TotalAmount: Full cost{"\n"}
-        • UnpaidAmount: Remaining balance{"\n"}
-        • FinalAmount: Payable after adjustments{"\n\n"}
-        <Text style={{ fontWeight: 'bold' }}>Delivery:</Text> Tailors must deliver on time. App not liable for delays.{"\n\n"}
-        <Text style={{ fontWeight: 'bold' }}>Data Privacy:</Text> Measurements & contact info are private.
-      </Text>
-    </View>
+  <View>
+    <Text style={[styles.bodyText, { color }]}>
+      <Text style={{ fontWeight: 'bold' }}>Tailor:</Text> Provide services, accept & deliver orders on time.{"\n\n"}
+      <Text style={{ fontWeight: 'bold' }}>Customer:</Text> Place accurate orders with correct measurements.{"\n\n"}
+      <Text style={{ fontWeight: 'bold' }}>Payments:</Text>{"\n"}
+      • TotalAmount: Full cost{"\n"}
+      • UnpaidAmount: Remaining balance{"\n"}
+      • FinalAmount: Payable after adjustments{"\n\n"}
+      <Text style={{ fontWeight: 'bold' }}>Delivery:</Text> Tailors must deliver on time. App not liable for delays.{"\n\n"}
+      <Text style={{ fontWeight: 'bold' }}>Data Privacy:</Text> Measurements & contact info are private.
+    </Text>
+  </View>
 );
 
 const FaqText = ({ color }) => (
-    <View>
-       <Text style={[styles.faqQuestion, { color }]}>1. How do I place an order?</Text>
-       <Text style={[styles.faqAnswer, { color }]}>Select designs, provide measurements & submit.</Text>
-       
-       <Text style={[styles.faqQuestion, { color }]}>2. How do I track my order?</Text>
-       <Text style={[styles.faqAnswer, { color }]}>Check 'Pending' or 'Complete' sections.</Text>
-       
-       <Text style={[styles.faqQuestion, { color }]}>3. Payment handling?</Text>
-       <Text style={[styles.faqAnswer, { color }]}>Directly between Customer and Tailor (Cash/Online).</Text>
-    </View>
+  <View>
+    <Text style={[styles.faqQuestion, { color }]}>1. How do I place an order?</Text>
+    <Text style={[styles.faqAnswer, { color }]}>Select designs, provide measurements & submit.</Text>
+
+    <Text style={[styles.faqQuestion, { color }]}>2. How do I track my order?</Text>
+    <Text style={[styles.faqAnswer, { color }]}>Check 'Pending' or 'Complete' sections.</Text>
+
+    <Text style={[styles.faqQuestion, { color }]}>3. Payment handling?</Text>
+    <Text style={[styles.faqAnswer, { color }]}>Directly between Customer and Tailor (Cash/Online).</Text>
+  </View>
 );
 
 const styles = StyleSheet.create({
@@ -708,7 +710,7 @@ const styles = StyleSheet.create({
   // Profile Card
   profileCard: {
     borderRadius: 16,
-    padding: 20,
+    padding: 10,
     marginBottom: 24,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08,
@@ -789,7 +791,7 @@ const styles = StyleSheet.create({
   },
   separator: {
     height: 1,
-    marginLeft: 56, 
+    marginLeft: 56,
   },
   // Logout
   logoutButton: {

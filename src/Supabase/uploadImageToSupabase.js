@@ -1,12 +1,13 @@
 import { launchImageLibrary } from "react-native-image-picker";
 import { supabase } from "./supabaseClient";
+import { Buffer } from "buffer"; // Node buffer polyfill
 
 const uploadImageToSupabase = async (userId, role) => {
   try {
     // 1. Pick Image
     const result = await launchImageLibrary({
       mediaType: "photo",
-      includeBase64: false,
+      includeBase64: true, // Use base64 for Android/iOS reliability
     });
 
     if (result.didCancel || !result.assets?.length) return null;
@@ -14,45 +15,42 @@ const uploadImageToSupabase = async (userId, role) => {
     const asset = result.assets[0];
     console.log("Image Picked:", asset.uri);
 
-    // 2. Read image file as Blob (More reliable in RN for Supabase)
-    let fileBody;
-    try {
-      const response = await fetch(asset.uri);
-      fileBody = await response.blob();
-      console.log("File read successfully, size:", fileBody.size);
-    } catch (fetchErr) {
-      console.error("Error reading file with fetch:", fetchErr);
+    if (!asset.base64) {
+      console.error("No base64 data available!");
       return null;
     }
 
-    // 3. Always use fixed file path
+    // 2. Convert base64 to Buffer (Supabase accepts this)
+    const fileBody = Buffer.from(asset.base64, "base64");
+
+    // 3. File path
     const filePath = `${role}/${userId}/profile.jpg`;
 
-    // 4. Upload with UPSERT (replace if exists)
+    // 4. Upload to Supabase with upsert
     const { error } = await supabase.storage
       .from("StitchUserImages")
-      .upload(filePath, uint8Array, {
+      .upload(filePath, fileBody, {
         contentType: asset.type || "image/jpeg",
-        upsert: true,   // <— REPLACE FILE
+        upsert: true, // overwrite existing file
       });
 
     if (error) {
-      console.log("Upload Error:", error);
+      console.error("Upload Error:", error.message);
       return null;
     }
 
-    // 5. Get Public URL
+    // 5. Get public URL
     const { data } = supabase.storage
       .from("StitchUserImages")
       .getPublicUrl(filePath);
 
+    console.log("Upload Success! URL:", data.publicUrl);
     return {
       publicUrl: data.publicUrl,
       filePath,
     };
-
   } catch (err) {
-    console.log("Catch Error:", err);
+    console.error("Catch Error:", err);
     return null;
   }
 };

@@ -63,11 +63,16 @@ const iconList = [
 ];
 
 // --- CUSTOM MODAL FOR FEEDBACK ---
-const FeedbackModal = ({ visible, title, message, type, onClose, onConfirm }) => {
+const FeedbackModal = ({ visible, title, message, type, onClose, onConfirm, colors }) => {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
-  const bgColor = isDark ? '#1E1E1E' : '#FFFFFF';
-  const textColor = isDark ? '#FFFFFF' : '#1A1A1A';
+
+  // Fallback colors if not provided
+  const primaryColor = colors?.primary || '#007AFF';
+  const bgColor = colors?.modalBg || (isDark ? '#1E1E1E' : '#FFFFFF');
+  const textColor = colors?.text || (isDark ? '#FFFFFF' : '#1A1A1A');
+  const subTextColor = colors?.subText || (isDark ? '#A1A1A1' : '#6E7A8A');
+  const borderColor = colors?.border || (isDark ? '#333333' : '#E5E7EB');
 
   if (!visible) return null;
 
@@ -78,21 +83,30 @@ const FeedbackModal = ({ visible, title, message, type, onClose, onConfirm }) =>
           <Text style={[styles.modalTitle, { color: type === 'error' ? '#FF3B30' : textColor }]}>
             {title}
           </Text>
-          <Text style={[styles.modalMessage, { color: isDark ? '#A1A1A1' : '#6E7A8A' }]}>
+          <Text style={[styles.modalMessage, { color: subTextColor }]}>
             {message}
           </Text>
           <View style={styles.modalBtnRow}>
             {onConfirm ? (
               <>
-                <TouchableOpacity style={[styles.secondaryBtn, { marginRight: 10 }]} onPress={onClose}>
-                  <Text style={styles.secondaryBtnText}>Cancel</Text>
+                <TouchableOpacity
+                  style={[styles.secondaryBtn, { flex: 1, marginRight: 10, borderWidth: 1, borderColor: borderColor }]}
+                  onPress={onClose}
+                >
+                  <Text style={[styles.secondaryBtnText, { color: textColor }]}>Cancel</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.primaryBtn} onPress={onConfirm}>
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { flex: 1, backgroundColor: primaryColor }]}
+                  onPress={onConfirm}
+                >
                   <Text style={styles.primaryBtnText}>Confirm</Text>
                 </TouchableOpacity>
               </>
             ) : (
-              <TouchableOpacity style={styles.primaryBtn} onPress={onClose}>
+              <TouchableOpacity
+                style={[styles.primaryBtn, { flex: 1, backgroundColor: primaryColor }]}
+                onPress={onClose}
+              >
                 <Text style={styles.primaryBtnText}>OK</Text>
               </TouchableOpacity>
             )}
@@ -131,12 +145,12 @@ const AddOrder = ({ navigation, route }) => {
   const [phone, setPhone] = useState('03447939994');
   const [address, setAddress] = useState('');
   const [errors, setErrors] = useState({});
-  
+
   // Measurements & Features
   const [measurementFields, setMeasurementFields] = useState([]);
   const [step2Items, setStep2Items] = useState([]);
   const [step2Options, setStep2Options] = useState({});
-  
+
   // Order Specifics
   const [clothType, setClothType] = useState('');
   const [clothColor, setClothColor] = useState('');
@@ -144,24 +158,24 @@ const AddOrder = ({ navigation, route }) => {
   const [orderTypeTop, setOrderTypeTop] = useState('Normal');
   const [orderTypeBottom, setOrderTypeBottom] = useState(null);
   const [costList, setCostList] = useState([]);
-  
+
   // Design Template
   const [designTypeName, setDesignTypeName] = useState('Select Design');
   const [designTypeData, setDesignTypeData] = useState([]);
   const [showDesignModal, setShowDesignModal] = useState(false);
-  
+
   // Multiple Items State
   const [orderItems, setOrderItems] = useState([]);
-  
+
   // UI Toggles
   const [expandStep1, setExpandStep1] = useState(true);
   const [expandStep2, setExpandStep2] = useState(false);
   const [expandStep3, setExpandStep3] = useState(false);
-  
+
   // Edit Mode
   const [isUpdate, setIsUpdate] = useState(false);
   const [orderId4Update, setOrderID4Update] = useState(null);
-  
+
   // Feedback
   const [feedback, setFeedback] = useState({ visible: false, title: '', message: '', type: 'info', onConfirm: null });
 
@@ -214,12 +228,12 @@ const AddOrder = ({ navigation, route }) => {
       const session = await getUserSession();
       const uniquePhone = session?.phone;
       if (!uniquePhone) return;
-      
+
       const app = getApp();
       const db = getFirestore(app);
       const colRef = collection(db, 'UsersData', uniquePhone, 'CostList');
       const snapshot = await getDocsSmart(colRef);
-      
+
       const costs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setCostList(costs);
       if (costs.length > 0 && !orderTypeBottom) setOrderTypeBottom(costs[0].type);
@@ -248,7 +262,7 @@ const AddOrder = ({ navigation, route }) => {
     setPhone(normalizePhone(c.phone || ''));
     setAddress(c.address || '');
     setImage(c.image || '');
-    
+
     if (c.designs && c.designs.length > 0) {
       const firstDesign = c.designs[0];
       setDesignTypeName(firstDesign.designType);
@@ -263,14 +277,14 @@ const AddOrder = ({ navigation, route }) => {
     setAddress(data.address || '');
     setImage(data.image || '');
     setOrderID4Update(data.order.id);
-    
+
     const order = data.order;
     setClothColor(order.color || '');
     setClothType(order.clothType || '');
     setOrderTypeTop(order.orderType || 'Normal');
     setOrderTypeBottom(order.orderTypeBottom || null);
     setAdditionalInstructions(order.additionalInstructions || '');
-    
+
     if (order.design) {
       setDesignTypeName(order.design.designType || 'Custom');
       loadDesignSchema(order.design, true);
@@ -294,7 +308,7 @@ const AddOrder = ({ navigation, route }) => {
     if (Array.isArray(designData.garmentFeatures)) {
       let items = [];
       let optionsMap = {};
-      
+
       designData.garmentFeatures.forEach(section => {
         items.push({ type: 'section', label: section.section });
         (section.options || []).forEach((opt, idx) => {
@@ -322,15 +336,15 @@ const AddOrder = ({ navigation, route }) => {
   const handleDesignSelection = async (designName) => {
     setDesignTypeName(designName);
     setShowDesignModal(false);
-    
+
     // Logic: Try to find user's saved design first, else template
     // Simplified for performance: Just check local templates first
     const foundTemplate = designTypeData.find(t => t.name === designName);
     if (foundTemplate) {
       loadDesignSchema(foundTemplate);
     } else {
-       // If not in templates, maybe check server (omitted for speed unless necessary)
-       showFeedback('Info', 'Template loaded from basic config.', 'info');
+      // If not in templates, maybe check server (omitted for speed unless necessary)
+      showFeedback('Info', 'Template loaded from basic config.', 'info');
     }
   };
 
@@ -393,11 +407,11 @@ const AddOrder = ({ navigation, route }) => {
 
   const handleAddAnotherItem = () => {
     if (!validateForm()) return;
-    
+
     const designData = extractDesignData();
     if (designData.garmentFeatures.length === 0) {
-        showFeedback('Validation', 'Please select at least one garment feature.', 'error');
-        return;
+      showFeedback('Validation', 'Please select at least one garment feature.', 'error');
+      return;
     }
 
     const newItem = {
@@ -412,7 +426,7 @@ const AddOrder = ({ navigation, route }) => {
     };
 
     setOrderItems([...orderItems, newItem]);
-    
+
     // Reset Fields
     setClothType('');
     setClothColor('');
@@ -421,7 +435,7 @@ const AddOrder = ({ navigation, route }) => {
     setStep2Items([]);
     setStep2Options({});
     setDesignTypeName('Select Design');
-    
+
     showFeedback('Success', 'Item added to cart. You can add more or place the order.', 'success');
   };
 
@@ -454,8 +468,8 @@ const AddOrder = ({ navigation, route }) => {
         clothType,
         additionalInstructions,
         design: {
-           designType: designTypeName,
-           ...currentDesignData
+          designType: designTypeName,
+          ...currentDesignData
         },
         Status: 'pending',
         orderAt: formatDateTime(),
@@ -468,54 +482,54 @@ const AddOrder = ({ navigation, route }) => {
       let finalOrders = [];
 
       if (isUpdate) {
-         // Fetch existing orders to replace the specific one
-         const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
-         const orderSnap = await getDoc(orderRef);
-         if (orderSnap.exists()) {
-             const existingOrders = orderSnap.data().orders || [];
-             finalOrders = existingOrders.map(o => o.id === orderId4Update ? currentItem : o);
-         } else {
-             finalOrders = [currentItem];
-         }
+        // Fetch existing orders to replace the specific one
+        const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
+        const orderSnap = await getDoc(orderRef);
+        if (orderSnap.exists()) {
+          const existingOrders = orderSnap.data().orders || [];
+          finalOrders = existingOrders.map(o => o.id === orderId4Update ? currentItem : o);
+        } else {
+          finalOrders = [currentItem];
+        }
       } else {
-         // Create list from 'orderItems' + current form state if valid
-         // If user filled form but didn't click 'Add Another', include it.
-         const pendingItems = orderItems.map(item => ({
-             id: Math.random().toString(36).substring(2, 15),
-             orderType: item.orderType,
-             orderTypeBottom: item.orderTypeBottom,
-             color: item.color,
-             clothType: item.clothType,
-             additionalInstructions: item.additionalInstructions,
-             design: {
-                designType: item.designType,
-                measurements: item.measurements.map(m => ({
-                    fieldName: m.placeholder, iconName: m.image?.name || '', x: m.x, y: m.y, z: m.z
-                })),
-                garmentFeatures: item.garmentFeatures // already formatted
-             },
-             Status: 'pending',
-             orderAt: formatDateTime(),
-             completeAt: 0,
-             AmountStatus: { Paid: 0, unPaid: 0 },
-         }));
-         
-         // Only add current form if measurements exist
-         if (measurementFields.length > 0) {
-             pendingItems.push(currentItem);
-         }
-         
-         if (pendingItems.length === 0) {
-             showFeedback('Error', 'No items to place order.', 'error');
-             setLoading(false);
-             return;
-         }
-         
-         // Fetch existing to append or create new
-         const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
-         const orderSnap = await getDocSmart(orderRef);
-         const prevOrders = orderSnap.exists() ? (orderSnap.data().orders || []) : [];
-         finalOrders = [...prevOrders, ...pendingItems];
+        // Create list from 'orderItems' + current form state if valid
+        // If user filled form but didn't click 'Add Another', include it.
+        const pendingItems = orderItems.map(item => ({
+          id: Math.random().toString(36).substring(2, 15),
+          orderType: item.orderType,
+          orderTypeBottom: item.orderTypeBottom,
+          color: item.color,
+          clothType: item.clothType,
+          additionalInstructions: item.additionalInstructions,
+          design: {
+            designType: item.designType,
+            measurements: item.measurements.map(m => ({
+              fieldName: m.placeholder, iconName: m.image?.name || '', x: m.x, y: m.y, z: m.z
+            })),
+            garmentFeatures: item.garmentFeatures // already formatted
+          },
+          Status: 'pending',
+          orderAt: formatDateTime(),
+          completeAt: 0,
+          AmountStatus: { Paid: 0, unPaid: 0 },
+        }));
+
+        // Only add current form if measurements exist
+        if (measurementFields.length > 0) {
+          pendingItems.push(currentItem);
+        }
+
+        if (pendingItems.length === 0) {
+          showFeedback('Error', 'No items to place order.', 'error');
+          setLoading(false);
+          return;
+        }
+
+        // Fetch existing to append or create new
+        const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
+        const orderSnap = await getDocSmart(orderRef);
+        const prevOrders = orderSnap.exists() ? (orderSnap.data().orders || []) : [];
+        finalOrders = [...prevOrders, ...pendingItems];
       }
 
       // 4. Save to PlaceOrders
@@ -556,60 +570,60 @@ const AddOrder = ({ navigation, route }) => {
         <Text numberOfLines={1} style={[styles.mLabel, { color: colors.subText }]}>{input.placeholder}</Text>
       </View>
       <View style={styles.mInputGroup}>
-         <TextInput
-           ref={(el) => (inputRefs.current[`${idx}_x`] = el)}
-           style={[styles.mInputMain, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
-           placeholder="00"
-           placeholderTextColor={colors.placeholder}
-           keyboardType="number-pad"
-           maxLength={2}
-           value={input.x}
-           onChangeText={(v) => {
+        <TextInput
+          ref={(el) => (inputRefs.current[`${idx}_x`] = el)}
+          style={[styles.mInputMain, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
+          placeholder="00"
+          placeholderTextColor={colors.placeholder}
+          keyboardType="number-pad"
+          maxLength={2}
+          value={input.x}
+          onChangeText={(v) => {
+            const text = v.replace(/[^0-9]/g, '');
+            const updated = [...measurementFields];
+            updated[idx].x = text;
+            setMeasurementFields(updated);
+            if (text.length === 2) {
+              inputRefs.current[`${idx}_y`]?.focus();
+            }
+          }}
+        />
+        <View style={styles.mInputStack}>
+          <TextInput
+            ref={(el) => (inputRefs.current[`${idx}_y`] = el)}
+            style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
+            keyboardType="number-pad"
+            placeholderTextColor={colors.placeholder}
+            placeholder='0'
+            maxLength={1}
+            value={input.y}
+            onChangeText={(v) => {
               const text = v.replace(/[^0-9]/g, '');
               const updated = [...measurementFields];
-              updated[idx].x = text;
+              updated[idx].y = text;
               setMeasurementFields(updated);
-              if (text.length === 2) {
-                  inputRefs.current[`${idx}_y`]?.focus();
+              if (text.length === 1) {
+                inputRefs.current[`${idx}_z`]?.focus();
               }
-           }}
-         />
-         <View style={styles.mInputStack}>
-            <TextInput
-              ref={(el) => (inputRefs.current[`${idx}_y`] = el)}
-              style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
-              keyboardType="number-pad"
-               placeholderTextColor={colors.placeholder}
-              placeholder='0'
-              maxLength={1}
-              value={input.y}
-              onChangeText={(v) => {
-                const text = v.replace(/[^0-9]/g, '');
-                const updated = [...measurementFields];
-                updated[idx].y = text;
-                setMeasurementFields(updated);
-                if (text.length === 1) {
-                    inputRefs.current[`${idx}_z`]?.focus();
-                }
-              }}
-            />
-            <View style={[styles.mDivider, { backgroundColor: colors.text }]} />
-            <TextInput
-              ref={(el) => (inputRefs.current[`${idx}_z`] = el)}
-              style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
-              keyboardType="number-pad"
-              placeholderTextColor={colors.placeholder}
-              placeholder='0'
-              maxLength={1}
-              value={input.z}
-              onChangeText={(v) => {
-                const text = v.replace(/[^0-9]/g, '');
-                const updated = [...measurementFields];
-                updated[idx].z = text;
-                setMeasurementFields(updated);
-              }}
-            />
-         </View>
+            }}
+          />
+          <View style={[styles.mDivider, { backgroundColor: colors.text }]} />
+          <TextInput
+            ref={(el) => (inputRefs.current[`${idx}_z`] = el)}
+            style={[styles.mInputSmall, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border }]}
+            keyboardType="number-pad"
+            placeholderTextColor={colors.placeholder}
+            placeholder='0'
+            maxLength={1}
+            value={input.z}
+            onChangeText={(v) => {
+              const text = v.replace(/[^0-9]/g, '');
+              const updated = [...measurementFields];
+              updated[idx].z = text;
+              setMeasurementFields(updated);
+            }}
+          />
+        </View>
       </View>
     </View>
   );
@@ -618,7 +632,7 @@ const AddOrder = ({ navigation, route }) => {
   const getGroupedFeatures = () => {
     const groups = [];
     let currentGroup = null;
-    
+
     step2Items.forEach((item, index) => {
       if (item.type === 'section') {
         if (currentGroup) groups.push(currentGroup);
@@ -638,48 +652,48 @@ const AddOrder = ({ navigation, route }) => {
 
     return groupedFeatures.map((group, gIdx) => (
       <View key={`group_${gIdx}`} style={styles.featureGroup}>
-         {/* Section Header */}
-         <View style={[styles.groupHeader, { backgroundColor: colors.highlight, borderLeftColor: colors.primary }]}>
-            <Text style={[styles.groupTitle, { color: colors.text }]}>{group.label}</Text>
-         </View>
+        {/* Section Header */}
+        <View style={[styles.groupHeader, { backgroundColor: colors.highlight, borderLeftColor: colors.primary }]}>
+          <Text style={[styles.groupTitle, { color: colors.text }]}>{group.label}</Text>
+        </View>
 
-         {/* Horizontal Options */}
-         <ScrollView 
-           horizontal 
-           showsHorizontalScrollIndicator={false} 
-           contentContainerStyle={styles.optionsContainer}
-         >
-            {group.options.map((opt, oIdx) => {
-               const isSelected = step2Options[group.label] === opt.key;
-               return (
-                 <TouchableOpacity
-                   key={`opt_${oIdx}`}
-                   onPress={() => setStep2Options(p => ({ ...p, [group.label]: opt.key }))}
-                   style={[
-                     styles.optionCard, 
-                     { 
-                       backgroundColor: colors.card, 
-                       borderColor: isSelected ? colors.primary : colors.border,
-                       borderWidth: isSelected ? 2 : 1
-                     }
-                   ]}
-                 >
-                    <AppIcons name={opt.image?.name} size={55} style={{ tintColor: colors.text, marginBottom: 8 }} />
-                    <Text style={[styles.optionText, { color: colors.text }]} numberOfLines={2}>
-                      {opt.label}
-                    </Text>
-                    {isSelected && (
-                       <View style={{ position: 'absolute', top: 5, right: 5 }}>
-                         <Text style={{ color: colors.primary, fontSize: 10 }}>✓</Text>
-                       </View>
-                    )}
-                 </TouchableOpacity>
-               );
-            })}
-            {group.options.length === 0 && (
-               <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>No options</Text>
-            )}
-         </ScrollView>
+        {/* Horizontal Options */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.optionsContainer}
+        >
+          {group.options.map((opt, oIdx) => {
+            const isSelected = step2Options[group.label] === opt.key;
+            return (
+              <TouchableOpacity
+                key={`opt_${oIdx}`}
+                onPress={() => setStep2Options(p => ({ ...p, [group.label]: opt.key }))}
+                style={[
+                  styles.optionCard,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: isSelected ? colors.primary : colors.border,
+                    borderWidth: isSelected ? 2 : 1
+                  }
+                ]}
+              >
+                <AppIcons name={opt.image?.name} size={55} style={{ tintColor: colors.text, marginBottom: 8 }} />
+                <Text style={[styles.optionText, { color: colors.text }]} numberOfLines={2}>
+                  {opt.label}
+                </Text>
+                {isSelected && (
+                  <View style={{ position: 'absolute', top: 5, right: 5 }}>
+                    <Text style={{ color: colors.primary, fontSize: 10 }}>✓</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
+          {group.options.length === 0 && (
+            <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>No options</Text>
+          )}
+        </ScrollView>
       </View>
     ));
   };
@@ -687,41 +701,41 @@ const AddOrder = ({ navigation, route }) => {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
+
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.scrollContent}>
-          
+
           {/* CUSTOMER CARD */}
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>Customer Details</Text>
             <View style={styles.row}>
-               <View style={styles.flex1}>
-                 <Text style={[styles.label, { color: colors.text }]}>Name</Text>
-                 <TextInput
-                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: errors.name ? colors.danger : colors.border, color: colors.text }]}
-                    value={name}
-                    onChangeText={setName}
-                    placeholder="Enter Name"
-                    placeholderTextColor={colors.placeholder}
-                 />
-                 <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Phone</Text>
-                 <TextInput
-                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: errors.phone ? colors.danger : colors.border, color: colors.text }]}
-                    value={phone}
-                    onChangeText={setPhone}
-                    placeholder="03XXXXXXXXX"
-                    placeholderTextColor={colors.placeholder}
-                    keyboardType="phone-pad"
-                    editable={!isUpdate}
-                 />
-                 {errors.phone && <Text style={styles.errorText}>{errors.phone}</Text>}
-               </View>
-               
-               <TouchableOpacity onPress={pickImage} style={[styles.imagePicker, { backgroundColor: colors.highlight, borderColor: errors.image ? colors.danger : colors.border }]}>
-                  {image ? <Image source={{ uri: image }} style={styles.avatarImg} /> : <Text style={{ fontSize: 24, color: colors.subText }}>📷</Text>}
-               </TouchableOpacity>
+              <View style={styles.flex1}>
+                <Text style={[styles.label, { color: colors.text }]}>Name</Text>
+                <TextInput
+                  style={[styles.input, { backgroundColor: colors.inputBg, borderColor: errors.name ? colors.danger : colors.border, color: colors.text }]}
+                  value={name}
+                  onChangeText={setName}
+                  placeholder="Enter Name"
+                  placeholderTextColor={colors.placeholder}
+                />
+                <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Phone</Text>
+                <TextInput
+                  style={[styles.input, { backgroundColor: colors.inputBg, borderColor: errors.phone ? colors.danger : colors.border, color: colors.text }]}
+                  value={phone}
+                  onChangeText={setPhone}
+                  placeholder="03XXXXXXXXX"
+                  placeholderTextColor={colors.placeholder}
+                  keyboardType="phone-pad"
+                  editable={!isUpdate}
+                />
+                {errors.phone && <Text style={styles.errorText}>{errors.phone}</Text>}
+              </View>
+
+              <TouchableOpacity onPress={pickImage} style={[styles.imagePicker, { backgroundColor: colors.highlight, borderColor: errors.image ? colors.danger : colors.border }]}>
+                {image ? <Image source={{ uri: image }} style={styles.avatarImg} /> : <Text style={{ fontSize: 24, color: colors.subText }}>📷</Text>}
+              </TouchableOpacity>
             </View>
-            
+
             <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Address</Text>
             <TextInput
               style={[styles.textArea, { backgroundColor: colors.inputBg, borderColor: errors.address ? colors.danger : colors.border, color: colors.text }]}
@@ -736,27 +750,27 @@ const AddOrder = ({ navigation, route }) => {
           {/* ORDER CARD */}
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.cardHeaderRow}>
-               <Text style={[styles.cardTitle, { color: colors.text }]}>Order Details</Text>
-               <TouchableOpacity onPress={() => setShowDesignModal(true)} style={[styles.designBadge, { backgroundColor: colors.highlight }]}>
-                  <Text style={[styles.designText, { color: colors.primary }]}>{designTypeName} ✎</Text>
-               </TouchableOpacity>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>Order Details</Text>
+              <TouchableOpacity onPress={() => setShowDesignModal(true)} style={[styles.designBadge, { backgroundColor: colors.highlight }]}>
+                <Text style={[styles.designText, { color: colors.primary }]}>{designTypeName} ✎</Text>
+              </TouchableOpacity>
             </View>
 
             {/* Measurements */}
             <TouchableOpacity onPress={() => setExpandStep1(!expandStep1)} style={[styles.sectionToggle, { borderBottomColor: colors.divider }]}>
-               <Text style={[styles.sectionTitle, { color: colors.text }]}>Measurements</Text>
-               <Text style={{ color: colors.subText }}>{expandStep1 ? '▲' : '▼'}</Text>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Measurements</Text>
+              <Text style={{ color: colors.subText }}>{expandStep1 ? '▲' : '▼'}</Text>
             </TouchableOpacity>
             {expandStep1 && (
-               <View style={styles.gridContainer}>
-                 {measurementFields.map(renderMeasurementInput)}
-               </View>
+              <View style={styles.gridContainer}>
+                {measurementFields.map(renderMeasurementInput)}
+              </View>
             )}
 
             {/* Garment Features */}
             <TouchableOpacity onPress={() => setExpandStep2(!expandStep2)} style={[styles.sectionToggle, { borderBottomColor: colors.divider, marginTop: 10 }]}>
-               <Text style={[styles.sectionTitle, { color: colors.text }]}>Garment Features</Text>
-               <Text style={{ color: colors.subText }}>{expandStep2 ? '▲' : '▼'}</Text>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Garment Features</Text>
+              <Text style={{ color: colors.subText }}>{expandStep2 ? '▲' : '▼'}</Text>
             </TouchableOpacity>
             {expandStep2 && (
               <View style={styles.featuresContainer}>
@@ -766,85 +780,85 @@ const AddOrder = ({ navigation, route }) => {
 
             {/* Additional Info */}
             <TouchableOpacity onPress={() => setExpandStep3(!expandStep3)} style={[styles.sectionToggle, { borderBottomColor: colors.divider, marginTop: 10 }]}>
-               <Text style={[styles.sectionTitle, { color: colors.text }]}>Additional Info</Text>
-               <Text style={{ color: colors.subText }}>{expandStep3 ? '▲' : '▼'}</Text>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Additional Info</Text>
+              <Text style={{ color: colors.subText }}>{expandStep3 ? '▲' : '▼'}</Text>
             </TouchableOpacity>
             {expandStep3 && (
               <View style={{ marginTop: 12 }}>
-                 <View style={styles.row}>
-                   <View style={styles.flex1}>
-                     <Text style={[styles.label, { color: colors.text }]}>Cloth Type</Text>
-                     <TextInput 
-                       style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
-                       value={clothType} onChangeText={setClothType} placeholder="Cotton, etc."
-                       placeholderTextColor={colors.placeholder}
-                     />
-                   </View>
-                   <View style={styles.flex1}>
-                     <Text style={[styles.label, { color: colors.text }]}>Color</Text>
-                     <TextInput 
-                       style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
-                       value={clothColor} onChangeText={setClothColor} placeholder="Blue, etc."
-                       placeholderTextColor={colors.placeholder}
-                     />
-                   </View>
-                 </View>
+                <View style={styles.row}>
+                  <View style={styles.flex1}>
+                    <Text style={[styles.label, { color: colors.text }]}>Cloth Type</Text>
+                    <TextInput
+                      style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                      value={clothType} onChangeText={setClothType} placeholder="Cotton, etc."
+                      placeholderTextColor={colors.placeholder}
+                    />
+                  </View>
+                  <View style={styles.flex1}>
+                    <Text style={[styles.label, { color: colors.text }]}>Color</Text>
+                    <TextInput
+                      style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                      value={clothColor} onChangeText={setClothColor} placeholder="Blue, etc."
+                      placeholderTextColor={colors.placeholder}
+                    />
+                  </View>
+                </View>
 
-                 <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Instructions</Text>
-                 <TextInput 
-                   style={[styles.textArea, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text, height: 60 }]}
-                   value={additionalInstructions} onChangeText={setAdditionalInstructions} placeholder="Additional notes..."
-                   placeholderTextColor={colors.placeholder} multiline
-                 />
+                <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Instructions</Text>
+                <TextInput
+                  style={[styles.textArea, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text, height: 60 }]}
+                  value={additionalInstructions} onChangeText={setAdditionalInstructions} placeholder="Additional notes..."
+                  placeholderTextColor={colors.placeholder} multiline
+                />
 
-                 {!fromCustomerScreen && (
-                   <>
-                     <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Priority</Text>
-                     <View style={styles.row}>
-                        {['Normal', 'Urgent'].map(t => (
-                          <TouchableOpacity key={t} 
-                            onPress={() => setOrderTypeTop(t)}
-                            style={[styles.typeBtn, { 
-                              backgroundColor: orderTypeTop === t ? colors.primary : colors.inputBg,
-                              borderColor: orderTypeTop === t ? colors.primary : colors.border
-                            }]}
-                          >
-                            <Text style={{ color: orderTypeTop === t ? '#FFF' : colors.text, fontWeight: '600' }}>{t}</Text>
-                          </TouchableOpacity>
-                        ))}
-                     </View>
+                {!fromCustomerScreen && (
+                  <>
+                    <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Priority</Text>
+                    <View style={styles.row}>
+                      {['Normal', 'Urgent'].map(t => (
+                        <TouchableOpacity key={t}
+                          onPress={() => setOrderTypeTop(t)}
+                          style={[styles.typeBtn, {
+                            backgroundColor: orderTypeTop === t ? colors.primary : colors.inputBg,
+                            borderColor: orderTypeTop === t ? colors.primary : colors.border
+                          }]}
+                        >
+                          <Text style={{ color: orderTypeTop === t ? '#FFF' : colors.text, fontWeight: '600' }}>{t}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
 
-                     <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Cost Type</Text>
-                     <View style={[styles.row, { flexWrap: 'wrap' }]}>
-                        {costList.map(c => (
-                          <TouchableOpacity key={c.id} 
-                            onPress={() => setOrderTypeBottom(c.type)}
-                            style={[styles.typeBtn, { 
-                              width: '30%', marginBottom: 8,
-                              backgroundColor: orderTypeBottom === c.type ? colors.primary : colors.inputBg,
-                              borderColor: orderTypeBottom === c.type ? colors.primary : colors.border
-                            }]}
-                          >
-                            <Text style={{ color: orderTypeBottom === c.type ? '#FFF' : colors.text, fontSize: 12 }} numberOfLines={1}>{c.type}</Text>
-                          </TouchableOpacity>
-                        ))}
-                     </View>
-                   </>
-                 )}
+                    <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Cost Type</Text>
+                    <View style={[styles.row, { flexWrap: 'wrap' }]}>
+                      {costList.map(c => (
+                        <TouchableOpacity key={c.id}
+                          onPress={() => setOrderTypeBottom(c.type)}
+                          style={[styles.typeBtn, {
+                            width: '30%', marginBottom: 8,
+                            backgroundColor: orderTypeBottom === c.type ? colors.primary : colors.inputBg,
+                            borderColor: orderTypeBottom === c.type ? colors.primary : colors.border
+                          }]}
+                        >
+                          <Text style={{ color: orderTypeBottom === c.type ? '#FFF' : colors.text, fontSize: 12 }} numberOfLines={1}>{c.type}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </>
+                )}
               </View>
             )}
-            
+
             {/* ACTIONS */}
             <View style={styles.actionRow}>
-               {!isUpdate && !fromCustomerScreen && (
-                 <TouchableOpacity style={[styles.secondaryBtn, { flex: 1, marginRight: 10, borderColor: colors.primary, borderWidth: 1 }]} onPress={handleAddAnotherItem}>
-                    <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>Add Another Item</Text>
-                 </TouchableOpacity>
-               )}
-               
-               <TouchableOpacity style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]} onPress={handlePlaceOrUpdateOrder} disabled={loading}>
-                  {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryBtnText}>{isUpdate ? 'Update Order' : 'Place Order'}</Text>}
-               </TouchableOpacity>
+              {!isUpdate && !fromCustomerScreen && (
+                <TouchableOpacity style={[styles.secondaryBtn, { flex: 1, marginRight: 10, borderColor: colors.primary, borderWidth: 1 }]} onPress={handleAddAnotherItem}>
+                  <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>Add Another Item</Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity style={[styles.primaryBtn, { flex: 1, backgroundColor: colors.primary }]} onPress={handlePlaceOrUpdateOrder} disabled={loading}>
+                {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryBtnText}>{isUpdate ? 'Update Order' : 'Place Order'}</Text>}
+              </TouchableOpacity>
             </View>
 
           </View>
@@ -855,31 +869,32 @@ const AddOrder = ({ navigation, route }) => {
       {/* --- DESIGN MODAL --- */}
       <Modal visible={showDesignModal} transparent animationType="fade" onRequestClose={() => setShowDesignModal(false)}>
         <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowDesignModal(false)}>
-           <View style={[styles.modalContainer, { backgroundColor: colors.modalBg }]}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>Select Design</Text>
-              <FlatList
-                data={designTypeData}
-                keyExtractor={(item) => item.name}
-                renderItem={({ item }) => (
-                   <TouchableOpacity 
-                     style={[styles.modalItem, { borderBottomColor: colors.divider }]}
-                     onPress={() => handleDesignSelection(item.name)}
-                   >
-                     <Text style={{ color: colors.text, fontSize: 16 }}>{item.name}</Text>
-                   </TouchableOpacity>
-                )}
-              />
-           </View>
+          <View style={[styles.modalContainer, { backgroundColor: colors.modalBg }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Select Design</Text>
+            <FlatList
+              data={designTypeData}
+              keyExtractor={(item) => item.name}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.modalItem, { borderBottomColor: colors.divider }]}
+                  onPress={() => handleDesignSelection(item.name)}
+                >
+                  <Text style={{ color: colors.text, fontSize: 16 }}>{item.name}</Text>
+                </TouchableOpacity>
+              )}
+            />
+          </View>
         </TouchableOpacity>
       </Modal>
 
-      <FeedbackModal 
-        visible={feedback.visible} 
-        title={feedback.title} 
-        message={feedback.message} 
-        type={feedback.type} 
+      <FeedbackModal
+        visible={feedback.visible}
+        title={feedback.title}
+        message={feedback.message}
+        type={feedback.type}
         onConfirm={feedback.onConfirm}
         onClose={() => setFeedback({ ...feedback, visible: false })}
+        colors={colors}
       />
     </SafeAreaView>
   );
@@ -899,18 +914,18 @@ const styles = StyleSheet.create({
   imagePicker: { width: 90, height: 90, borderRadius: 45, borderWidth: 1, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
   avatarImg: { width: '100%', height: '100%', resizeMode: 'cover' },
   errorText: { color: '#FF3B30', fontSize: 12, marginTop: 2 },
-  
+
   gridContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   mBox: { width: '48%', borderRadius: 8, borderWidth: 1, padding: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
   mIconContainer: { alignItems: 'center', width: 40 },
-  mIcon: { width: 50, height: 50, marginBottom: 4,  },
+  mIcon: { width: 50, height: 50, marginBottom: 4, },
   mLabel: { fontSize: 10, textAlign: 'center' },
   mInputGroup: { flex: 1, flexDirection: 'row', gap: 4 },
-  mInputMain: { flex: 1, height: 40, borderRadius: 6, borderWidth: 1, textAlign: 'center', fontSize: 16, fontWeight: 'bold',marginTop:15 },
+  mInputMain: { flex: 1, height: 40, borderRadius: 6, borderWidth: 1, textAlign: 'center', fontSize: 16, fontWeight: 'bold', marginTop: 15 },
   mInputStack: { width: 30, alignItems: 'center', justifyContent: 'center' },
   mInputSmall: { width: '100%', height: 35, borderRadius: 4, borderWidth: 1, textAlign: 'center', fontSize: 10 },
   mDivider: { width: 20, height: 1, marginVertical: 1 },
-  
+
   sectionToggle: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 12, borderBottomWidth: 1 },
   sectionTitle: { fontSize: 16, fontWeight: '600' },
   featuresContainer: { marginTop: 8 },
@@ -920,15 +935,15 @@ const styles = StyleSheet.create({
   rowCenter: { flexDirection: 'row', alignItems: 'center' },
   designBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
   designText: { fontSize: 12, fontWeight: '600' },
-  
+
   typeBtn: { flex: 1, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 8, borderWidth: 1, marginHorizontal: 2 },
-  
+
   actionRow: { flexDirection: 'row', marginTop: 24, gap: 10 },
   primaryBtn: { height: 50, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   primaryBtnText: { color: '#FFF', fontSize: 16, fontWeight: 'bold' },
   secondaryBtn: { height: 50, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   secondaryBtnText: { fontSize: 16, fontWeight: 'bold' },
-  
+
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   modalContainer: { width: '100%', maxWidth: 400, borderRadius: 16, padding: 20, elevation: 5 },
   modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 8 },

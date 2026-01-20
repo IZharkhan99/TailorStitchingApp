@@ -382,7 +382,7 @@ export default function TailorsScreen() {
         <Image source={item.Image ? { uri: item.Image } : require('../Resource/profile.png')} style={styles.avatar} />
         <View style={styles.cardInfo}>
           <View style={styles.rowBetween}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>{item.Name} {item.hasCustomerMatch && '🤝'}</Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>{item.Name?.length > 20 ? item.Name.slice(0, 20) + '...' : item.Name} {item.hasCustomerMatch && '🤝'}</Text>
             <View style={styles.ratingBadge}>
               <Text style={{ fontSize: 10, color: '#333' }}>⭐ {(item?.avgRate ?? 0).toFixed(1)}</Text>
             </View>
@@ -584,7 +584,7 @@ export default function TailorsScreen() {
                       </View>
                       <View style={styles.measureValBox}>
                         <Text style={[styles.measureBig, { color: colors.text }]}>{m.x || 0}</Text>
-                        {(m.y && m.z && m.y ) && (
+                        {(m.y && m.z && m.y) && (
                           <View style={styles.fraction}>
                             <Text style={{ color: colors.text, fontSize: 10 }}>{m.y}</Text>
                             <View style={{ height: 1, backgroundColor: colors.text, width: 12 }} />
@@ -617,15 +617,15 @@ export default function TailorsScreen() {
                               onPress={() => handleSelectGarmentOption(fIdx, opt)}
                             >
                               {opt.iconName && (
-                                <AppIcons 
-                                  name={opt.iconName} 
-                                  style={[styles.featIconCard, { tintColor: isSelected ? colors.primary : colors.text }]} 
+                                <AppIcons
+                                  name={opt.iconName}
+                                  style={[styles.featIconCard, { tintColor: isSelected ? colors.primary : colors.text }]}
                                 />
                               )}
-                              <Text 
-                                style={{ 
-                                  color: isSelected ? colors.primary : colors.text, 
-                                  fontSize: 12, 
+                              <Text
+                                style={{
+                                  color: isSelected ? colors.primary : colors.text,
+                                  fontSize: 12,
                                   textAlign: 'center',
                                   fontWeight: isSelected ? '700' : '400'
                                 }}
@@ -784,8 +784,8 @@ const styles = StyleSheet.create({
   // Grid
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   measureCard: { width: '48%', padding: 10, borderRadius: 12, marginBottom: 10, minHeight: 60, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  measureLeft: {  alignItems: 'center', flex: 1, marginRight: 4 },
-  measureIcon: { width:50, height: 50, marginRight: 6 },
+  measureLeft: { alignItems: 'center', flex: 1, marginRight: 4 },
+  measureIcon: { width: 50, height: 50, marginRight: 6 },
   measureLabel: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
   measureValBox: { flexDirection: 'row', alignItems: 'center' },
   measureBig: { fontSize: 18, fontWeight: '700', marginRight: 2 },

@@ -62,7 +62,7 @@ export default function EditProfile({ navigation }) {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [modalData, setModalData] = useState({ visible: false, title: '', message: '', type: 'info' });
-  
+
   // UI State for focus effects
   const [focusedField, setFocusedField] = useState(null);
 
@@ -129,7 +129,7 @@ export default function EditProfile({ navigation }) {
       setLoading(true);
 
       // Upload logic preserved
-      const result = await uploadImageToSupabase(session.phone, session.role || 'User');
+      const result = await uploadImageToSupabase(session.phone, session.role);
 
       if (result?.publicUrl) {
         // Optimistic Update
@@ -164,7 +164,8 @@ export default function EditProfile({ navigation }) {
       await updateDoc(userDocRef, {
         Name: formState.name,
         Address: formState.address,
-        lastUpdated: new Date().toISOString(),
+        profilePicture: true,
+
       });
 
       showAlert('Success', 'Profile updated successfully!', 'success');
@@ -209,7 +210,7 @@ export default function EditProfile({ navigation }) {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-       
+
 
           {/* Profile Image Section */}
           <View style={styles.profileSection}>
@@ -229,9 +230,9 @@ export default function EditProfile({ navigation }) {
                   />
                 )}
               </TouchableOpacity>
-              
-              <TouchableOpacity 
-                style={[styles.editBadge, { backgroundColor: colors.primary, borderColor: colors.card }]} 
+
+              <TouchableOpacity
+                style={[styles.editBadge, { backgroundColor: colors.primary, borderColor: colors.card }]}
                 onPress={handleImageUpload}
                 disabled={loading}
               >
@@ -251,8 +252,8 @@ export default function EditProfile({ navigation }) {
               <Text style={[styles.label, { color: colors.text }]}>Full Name</Text>
               <View style={[
                 styles.inputWrapper,
-                { 
-                  backgroundColor: colors.inputBg, 
+                {
+                  backgroundColor: colors.inputBg,
                   borderColor: focusedField === 'name' ? colors.primary : colors.border,
                   shadowColor: colors.shadow
                 }
@@ -274,8 +275,8 @@ export default function EditProfile({ navigation }) {
               <Text style={[styles.label, { color: colors.text }]}>Phone Number</Text>
               <View style={[
                 styles.inputWrapper,
-                { 
-                  backgroundColor: colors.disabled, 
+                {
+                  backgroundColor: colors.disabled,
                   borderColor: colors.border,
                 }
               ]}>
@@ -285,7 +286,7 @@ export default function EditProfile({ navigation }) {
                   editable={false}
                 />
                 <View style={styles.lockIconContainer}>
-                   <Text style={{fontSize: 12, color: colors.subText, fontWeight: '600'}}>LOCKED</Text>
+                  <Text style={{ fontSize: 12, color: colors.subText, fontWeight: '600' }}>LOCKED</Text>
                 </View>
               </View>
               <Text style={[styles.helperText, { color: colors.subText }]}>
@@ -298,8 +299,8 @@ export default function EditProfile({ navigation }) {
               <Text style={[styles.label, { color: colors.text }]}>Address</Text>
               <View style={[
                 styles.inputWrapper,
-                { 
-                  backgroundColor: colors.inputBg, 
+                {
+                  backgroundColor: colors.inputBg,
                   borderColor: focusedField === 'address' ? colors.primary : colors.border,
                   shadowColor: colors.shadow,
                   minHeight: 120,
@@ -321,7 +322,7 @@ export default function EditProfile({ navigation }) {
 
           </View>
 
-          <View style={styles.footer}>
+          <View>
             <TouchableOpacity
               style={[styles.primaryButton, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
               onPress={handleProfileUpdate}
@@ -376,7 +377,7 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: 24, paddingBottom: 40 },
 
   // Profile Section
-  profileSection: { alignItems: 'center', marginBottom: 32,marginTop:20 },
+  profileSection: { alignItems: 'center', marginBottom: 32, marginTop: 20 },
   avatarWrapper: {
     position: 'relative',
     shadowOffset: { width: 0, height: 8 },
@@ -453,12 +454,10 @@ const styles = StyleSheet.create({
   },
 
   // Footer / Button
-  footer: {
-    marginTop: 10,
-  },
+
   primaryButton: {
     borderRadius: 16,
-    paddingVertical: 18,
+    paddingVertical: 15,
     alignItems: 'center',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.25,
