@@ -407,6 +407,11 @@ const PendingOrder = ({ navigation, route }) => {
                       >
                         <Text style={[styles.designType, { color: colors.text }]}>{order.design?.designType || 'Custom Design'}</Text>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+
+                          <View style={{ backgroundColor: "#007AFF", padding: 5, borderRadius: 5 }}>
+                            <Text style={styles.statusText}>{order.Status}</Text>
+                          </View>
+                          <Text> </Text>
                           <View style={[styles.statusBadge, { backgroundColor: order.orderType === 'Urgent' ? colors.urgent : colors.success, marginRight: 8 }]}>
                             <Text style={styles.statusText}>{order.orderType}</Text>
                           </View>

@@ -144,13 +144,15 @@ const Login = ({ navigation }) => {
   const [state, setState] = useState({
     phoneNumber: '',
     password: '',
+    name: '',
+    address: '',
     selectedRole: 'Tailor',
     mode: LoginModes.PHONE_INPUT,
     isLoading: false,
     showPassword: false,
   });
 
-  const [errors, setErrors] = useState({ phone: '', pass: '' });
+  const [errors, setErrors] = useState({ phone: '', pass: '', name: '', address: '' });
   const [modal, setModal] = useState({ visible: false, title: '', message: '', type: 'info' });
 
   const updateState = (key, value) => setState(prev => ({ ...prev, [key]: value }));
@@ -202,7 +204,7 @@ const Login = ({ navigation }) => {
   };
 
   const handleCheckPhone = async () => {
-    setErrors({ phone: '', pass: '' });
+    setErrors({ phone: '', pass: '', name: '', address: '' });
     if (!state.phoneNumber) return setErrors(p => ({ ...p, phone: 'Phone number is required.' }));
     if (!validatePhone(state.phoneNumber)) return setErrors(p => ({ ...p, phone: 'Invalid phone number format.' }));
 
@@ -218,6 +220,8 @@ const Login = ({ navigation }) => {
       } else {
         updateState('mode', LoginModes.REGISTER);
         updateState('password', '');
+        updateState('name', '');
+        updateState('address', '');
         updateState('selectedRole', 'Tailor');
       }
     } catch (error) {
@@ -233,7 +237,22 @@ const Login = ({ navigation }) => {
       return showAlert('No Internet', 'Please check your internet connection.');
     }
 
-    setErrors({ phone: '', pass: '' });
+    setErrors({ phone: '', pass: '', name: '', address: '' });
+
+    // Validation for Registration Fields
+    if (state.mode === LoginModes.REGISTER) {
+      let hasError = false;
+      if (!state.name.trim()) {
+        setErrors(p => ({ ...p, name: 'Name is required.' }));
+        hasError = true;
+      }
+      if (!state.address.trim()) {
+        setErrors(p => ({ ...p, address: 'Address is required.' }));
+        hasError = true;
+      }
+      if (hasError) return;
+    }
+
     if (!state.password) return setErrors(p => ({ ...p, pass: 'Password is required.' }));
     if (state.password.length < 6) return setErrors(p => ({ ...p, pass: 'Password too short (min 6 chars).' }));
 
@@ -242,7 +261,9 @@ const Login = ({ navigation }) => {
 
     try {
       const UsersInfo = {
+        Name: state.name,
         Phone: formattedPhone,
+        Address: state.address,
         Role: state.selectedRole,
         Password: state.password,
         Mode: 'register',
@@ -317,8 +338,8 @@ const Login = ({ navigation }) => {
               {state.mode === LoginModes.LOGIN
                 ? 'Welcome back! Login to continue.'
                 : state.mode === LoginModes.REGISTER
-                ? 'Join us! Create a new account.'
-                : 'Enter your phone number to get started.'}
+                  ? 'Join us! Create a new account.'
+                  : 'Enter your phone number to get started.'}
             </Text>
           </View>
 
@@ -330,7 +351,7 @@ const Login = ({ navigation }) => {
                 updateState('phoneNumber', text);
                 updateState('mode', LoginModes.PHONE_INPUT);
                 updateState('password', '');
-                setErrors({ phone: '', pass: '' });
+                setErrors({ phone: '', pass: '', name: '', address: '' });
               }}
               placeholder="+92XXXXXXXXXX"
               keyboardType="phone-pad"
@@ -355,6 +376,37 @@ const Login = ({ navigation }) => {
 
             {(state.mode === LoginModes.LOGIN || state.mode === LoginModes.REGISTER) && (
               <View style={styles.animContainer}>
+
+                {/* Registration Specific Fields */}
+                {state.mode === LoginModes.REGISTER && (
+                  <>
+                    <CustomInput
+                      label={state.selectedRole === 'Tailor' ? 'Shop Name / Full Name' : 'Full Name'}
+                      value={state.name}
+                      onChangeText={(text) => {
+                        updateState('name', text);
+                        setErrors(p => ({ ...p, name: '' }));
+                      }}
+                      placeholder={state.selectedRole === 'Tailor' ? 'Enter shop or full name' : 'Enter your full name'}
+                      editable={!state.isLoading}
+                      colors={colors}
+                      error={errors.name}
+                    />
+                    <CustomInput
+                      label="Address"
+                      value={state.address}
+                      onChangeText={(text) => {
+                        updateState('address', text);
+                        setErrors(p => ({ ...p, address: '' }));
+                      }}
+                      placeholder="Enter your address"
+                      editable={!state.isLoading}
+                      colors={colors}
+                      error={errors.address}
+                    />
+                  </>
+                )}
+
                 <CustomInput
                   label="Password"
                   value={state.password}
@@ -379,7 +431,7 @@ const Login = ({ navigation }) => {
 
                 {state.mode === LoginModes.REGISTER && (
                   <View style={{ marginTop: 15 }}>
-                     <RoleToggle
+                    <RoleToggle
                       selectedRole={state.selectedRole}
                       setSelectedRole={(role) => updateState('selectedRole', role)}
                       colors={colors}

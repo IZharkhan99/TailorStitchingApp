@@ -78,7 +78,7 @@ const CompleteOrder = ({ navigation }) => {
   const [finalResult, setFinalResult] = useState('0');
   const [paymentType, setPaymentType] = useState('payNow');
   const [printInvoice, setPrintInvoice] = useState(false);
-
+  const [recipModel, setRecipModel] = useState(false);
   // --- DATA LOADING ---
 
   const fetchCostList = async () => {
@@ -89,7 +89,7 @@ const CompleteOrder = ({ navigation }) => {
       if (!shopPhone) return;
 
       const costListRef = collection(db, 'UsersData', shopPhone, 'CostList');
-      
+
       // Offline-first strategy: Try cache, fallback to server
       let snapshot;
       try {
@@ -99,7 +99,7 @@ const CompleteOrder = ({ navigation }) => {
       }
 
       if (snapshot.empty) {
-         snapshot = await getDocsFromServer(costListRef);
+        snapshot = await getDocsFromServer(costListRef);
       }
 
       const costData = {};
@@ -140,7 +140,7 @@ const CompleteOrder = ({ navigation }) => {
           querySnapshot = await getDocsFromServer(ordersRef);
         }
         if (querySnapshot.empty) {
-           querySnapshot = await getDocsFromServer(ordersRef);
+          querySnapshot = await getDocsFromServer(ordersRef);
         }
       }
 
@@ -298,64 +298,65 @@ const CompleteOrder = ({ navigation }) => {
   };
 
   const handleDone = async () => {
-    try {
-      const session = await getUserSession();
-      const uniquePhone = session?.phone;
-      if (!uniquePhone || !selectedOrder) return;
+    setRecipModel(true);
+    // try {
+    //   const session = await getUserSession();
+    //   const uniquePhone = session?.phone;
+    //   if (!uniquePhone || !selectedOrder) return;
 
-      const db = getFirestore();
-      const orderDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedOrder.id);
-      const docSnap = await getDoc(orderDocRef);
+    //   const db = getFirestore();
+    //   const orderDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedOrder.id);
+    //   const docSnap = await getDoc(orderDocRef);
 
-      if (!docSnap.exists()) {
-        Alert.alert('Error', 'Order not found');
-        return;
-      }
+    //   if (!docSnap.exists()) {
+    //     Alert.alert('Error', 'Order not found');
+    //     return;
+    //   }
 
-      const existingData = docSnap.data();
-      const allOrders = existingData.orders || [];
+    //   const existingData = docSnap.data();
+    //   const allOrders = existingData.orders || [];
 
-      const updatedOrders = allOrders.map(order => {
-        const matchIndex = selectedOrder.orders.findIndex(o => o.id === order.id);
-        if (matchIndex !== -1 && orderAmounts[matchIndex]?.selected) {
-          const enteredPaid = Number(orderAmounts[matchIndex]?.paid || 0);
-          const enteredUnpaid = Number(orderAmounts[matchIndex]?.unpaid || 0);
+    //   const updatedOrders = allOrders.map(order => {
+    //     const matchIndex = selectedOrder.orders.findIndex(o => o.id === order.id);
+    //     if (matchIndex !== -1 && orderAmounts[matchIndex]?.selected) {
+    //       const enteredPaid = Number(orderAmounts[matchIndex]?.paid || 0);
+    //       const enteredUnpaid = Number(orderAmounts[matchIndex]?.unpaid || 0);
 
-          return {
-            ...order,
-            Status: 'Finished',
-            AmountStatus: { Paid: enteredPaid, Unpaid: enteredUnpaid },
-            completeAt: formatDateTime(),
-          };
-        }
-        return order;
-      });
+    //       return {
+    //         ...order,
+    //         Status: 'Finished',
+    //         AmountStatus: { Paid: enteredPaid, Unpaid: enteredUnpaid },
+    //         completeAt: formatDateTime(),
+    //       };
+    //     }
+    //     return order;
+    //   });
 
-      await updateDoc(orderDocRef, { orders: updatedOrders });
+    //   await updateDoc(orderDocRef, { orders: updatedOrders });
 
-      setModalVisible(false);
-      Alert.alert("Success", "Payment processed successfully!", [
-        { text: "OK", onPress: () => fetchCompleteOrders(true) }
-      ]);
+    //   setModalVisible(false);
+    //   Alert.alert("Success", "Payment processed successfully!", [
+    //     { text: "OK", onPress: () => fetchCompleteOrders(true) }
+    //   ]);
 
-      SendPushNotification(
-        selectedOrder.phone,
-        "Tailor Stitching App 👔",
-        "Your order has been completed successfully!",
-        { type: "message", senderName: "Tailor", senderPhone: uniquePhone }
-      );
+    //   SendPushNotification(
+    //     selectedOrder.phone,
+    //     "Tailor Stitching App 👔",
+    //     "Your order has been completed successfully!",
+    //     { type: "message", senderName: "Tailor", senderPhone: uniquePhone }
+    //   );
 
-    } catch (error) {
-      console.error('Update Error:', error);
-      Alert.alert('Error', 'Failed to update order status.');
-    }
+    // } catch (error) {
+    //   console.error('Update Error:', error);
+    //   Alert.alert('Error', 'Failed to update order status.');
+    // }
   };
 
   // --- RENDER HELPERS ---
 
   const renderItem = useCallback(({ item }) => {
     const isUrgent = item.orders.some(o => o.orderType?.toLowerCase() === 'urgent');
-    
+
     return (
       <TouchableOpacity
         activeOpacity={0.7}
@@ -369,8 +370,8 @@ const CompleteOrder = ({ navigation }) => {
           />
           <View style={styles.cardInfo}>
             <View style={styles.cardHeaderRow}>
-               <Text style={[styles.nameText, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
-               {isUrgent && <View style={styles.urgentBadge}><Text style={styles.urgentText}>URGENT</Text></View>}
+              <Text style={[styles.nameText, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
+              {isUrgent && <View style={styles.urgentBadge}><Text style={styles.urgentText}>URGENT</Text></View>}
             </View>
             <Text style={[styles.subText, { color: colors.subText }]}>{normalizePhone(item.phone)}</Text>
             <Text style={[styles.subText, { color: colors.primary }]}>
@@ -442,7 +443,7 @@ const CompleteOrder = ({ navigation }) => {
             editable={isSelected}
             selectTextOnFocus
           />
-          <View style={{ width: 40 }} /> 
+          <View style={{ width: 40 }} />
         </View>
       </TouchableOpacity>
     );
@@ -451,7 +452,7 @@ const CompleteOrder = ({ navigation }) => {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
+
       {/* Search Header */}
       <View style={styles.headerContainer}>
         <View style={[styles.searchBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
@@ -465,16 +466,21 @@ const CompleteOrder = ({ navigation }) => {
           />
           {search.length > 0 && (
             <TouchableOpacity onPress={() => setSearch('')}>
-               <Image source={icons.close} style={[styles.clearIcon, { tintColor: colors.subText }]} />
+              <Image source={icons.close} style={[styles.clearIcon, { tintColor: colors.subText }]} />
             </TouchableOpacity>
           )}
         </View>
       </View>
 
+
+
+
+
+
       {/* List */}
       {loading ? (
         <View style={styles.loaderContainer}>
-           <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
       ) : (
         <FlatList
@@ -530,42 +536,68 @@ const CompleteOrder = ({ navigation }) => {
 
               {/* Payment Type Toggles */}
               <View style={styles.toggleRow}>
-                 <TouchableOpacity 
-                   style={[styles.typeBtn, paymentType === 'payNow' ? { backgroundColor: colors.primary } : { backgroundColor: colors.inputBg }]} 
-                   onPress={() => setPaymentType('payNow')}
-                 >
-                   <Text style={[styles.typeBtnText, { color: paymentType === 'payNow' ? '#FFF' : colors.text }]}>Pay Now</Text>
-                 </TouchableOpacity>
-                 <TouchableOpacity 
-                   style={[styles.typeBtn, paymentType === 'payLater' ? { backgroundColor: colors.primary } : { backgroundColor: colors.inputBg }]} 
-                   onPress={() => setPaymentType('payLater')}
-                 >
-                   <Text style={[styles.typeBtnText, { color: paymentType === 'payLater' ? '#FFF' : colors.text }]}>Pay Later</Text>
-                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.typeBtn, paymentType === 'payNow' ? { backgroundColor: colors.primary } : { backgroundColor: colors.inputBg }]}
+                  onPress={() => setPaymentType('payNow')}
+                >
+                  <Text style={[styles.typeBtnText, { color: paymentType === 'payNow' ? '#FFF' : colors.text }]}>Pay Now</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.typeBtn, paymentType === 'payLater' ? { backgroundColor: colors.primary } : { backgroundColor: colors.inputBg }]}
+                  onPress={() => setPaymentType('payLater')}
+                >
+                  <Text style={[styles.typeBtnText, { color: paymentType === 'payLater' ? '#FFF' : colors.text }]}>Pay Later</Text>
+                </TouchableOpacity>
               </View>
 
               {/* Print Invoice Checkbox */}
-              <TouchableOpacity 
-                 activeOpacity={0.8}
-                 disabled={paymentType === 'payLater'}
-                 onPress={() => setPrintInvoice(!printInvoice)}
-                 style={[styles.checkboxRow, { opacity: paymentType === 'payLater' ? 0.5 : 1 }]}
+              <TouchableOpacity
+                activeOpacity={0.8}
+                disabled={paymentType === 'payLater'}
+                onPress={() => setPrintInvoice(!printInvoice)}
+                style={[styles.checkboxRow, { opacity: paymentType === 'payLater' ? 0.5 : 1 }]}
               >
-                 <View style={[styles.checkbox, { 
-                    borderColor: printInvoice ? colors.primary : colors.subText, 
-                    backgroundColor: printInvoice ? colors.primary : 'transparent' 
-                 }]}>
-                    {printInvoice && <Text style={{ color: '#FFF', fontSize: 12 }}>✓</Text>}
-                 </View>
-                 <Text style={{ color: colors.text, marginLeft: 8 }}>Print Invoice</Text>
+                <View style={[styles.checkbox, {
+                  borderColor: printInvoice ? colors.primary : colors.subText,
+                  backgroundColor: printInvoice ? colors.primary : 'transparent'
+                }]}>
+                  {printInvoice && <Text style={{ color: '#FFF', fontSize: 12 }}>✓</Text>}
+                </View>
+                <Text style={{ color: colors.text, marginLeft: 8 }}>Print Invoice</Text>
               </TouchableOpacity>
 
               {/* Action Button */}
               <TouchableOpacity style={[styles.doneBtn, { backgroundColor: colors.success }]} onPress={handleDone}>
-                 <Text style={styles.doneBtnText}>Complete & Finish</Text>
+                <Text style={styles.doneBtnText}>Complete & Finish</Text>
               </TouchableOpacity>
 
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+      {/* --- Recip MODAL --- */}
+      <Modal
+        visible={recipModel}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setRecipModel(false)}
+      >
+        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
+          <View style={[styles.modalContainer, { backgroundColor: colors.modalBg }]}>
+
+
+            {/* Payment Type Toggles */}
+            <View>
+              <Text>Image</Text>
+              <Text>Hi Izhar</Text>
+              <Text>Your order summary</Text>
+              <Text>Orders</Text>
+              <Text>Date</Text>
+              <Text>Receive Pay</Text>
+            </View>
+            <TouchableOpacity onPress={() => setRecipModel(false)}>
+              <Text>Share Invoice Snippet.</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -612,7 +644,7 @@ const styles = StyleSheet.create({
   modalOrderHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   modalOrderTitle: { fontWeight: '700', fontSize: 14 },
   modalOrderBadge: { fontSize: 10, fontWeight: 'bold' },
-  
+
   // Inputs inside Modal
   inputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   inputLabel: { width: 50, fontSize: 14, fontWeight: '600' },

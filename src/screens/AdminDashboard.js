@@ -81,8 +81,8 @@ export default function AdminDashboard() {
   const [currentUserData, setCurrentUserData] = useState(null);
 
   const [ordersData, setOrdersData] = useState({
-    total: 0, complete: 0, pending: 0, normalComplete: 0,
-    urgentComplete: 0, urgentPending: 0, totalUrgent: 0,
+    total: 0, complete: 0, pending: 0, inprocess: 0, delivered: 0,
+    normalComplete: 0, urgentComplete: 0, urgentPending: 0, totalUrgent: 0,
     paidAmount: 0, unpaidAmount: 0, expenses: 0, finalAmount: 0,
   });
 
@@ -283,7 +283,8 @@ export default function AdminDashboard() {
       const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
 
       let stats = {
-        total: 0, complete: 0, pending: 0, normalComplete: 0, urgentComplete: 0,
+        total: 0, complete: 0, pending: 0, inprocess: 0, delivered: 0,
+        normalComplete: 0, urgentComplete: 0,
         urgentPending: 0, totalUrgent: 0, paidAmount: 0, unpaidAmount: 0
       };
 
@@ -302,25 +303,32 @@ export default function AdminDashboard() {
         const periodOrders = orders.filter(o => o.orderAt && isDateInPeriod(o.orderAt, periodOption, customFrom, customTo));
 
         periodOrders.forEach(o => {
+          console.log("================", o);
           const status = o.Status?.toLowerCase();
           const isUrgent = o.orderType?.toLowerCase() === 'urgent';
           const paid = Number(o.AmountStatus?.Paid || 0);
 
-          if (['pending', 'complete', 'inprocess'].includes(status)) stats.total++;
+          // Track stats for all relevant statuses
+          if (['pending', 'complete', 'inprocess', 'finished'].includes(status)) {
+            stats.total++;
+            stats.paidAmount += paid;
 
-          if (status === 'complete') {
-            stats.complete++;
-            isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
-          }
-          if (status === 'pending') {
-            stats.pending++;
-            if (isUrgent) stats.urgentPending++;
-          }
+            if (status === 'complete') {
+              stats.complete++;
+              isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
+            } else if (status === 'pending') {
+              stats.pending++;
+              if (isUrgent) stats.urgentPending++;
+            } else if (status === 'inprocess') {
+              stats.inprocess++;
+            } else if (status === 'finished') {
+              stats.delivered++;
+            }
 
-          stats.paidAmount += paid;
+            // Track total urgent regardless of status if it's in the active list
+            if (isUrgent) stats.totalUrgent++;
 
-          // Filter for modal list: only pending, complete, inprocess
-          if (['pending', 'complete', 'inprocess'].includes(status)) {
+            // Filter for modal list
             filteredList.push({
               id: docSnap.id,
               customer: data.name,
@@ -337,7 +345,6 @@ export default function AdminDashboard() {
         });
       });
 
-      stats.totalUrgent = stats.urgentComplete + stats.urgentPending;
       setModalData(filteredList);
       return stats;
     } catch (e) {
@@ -560,18 +567,36 @@ export default function AdminDashboard() {
             <Text style={[styles.cardTitle, { color: colors.text }]}>Order Statistics</Text>
             <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.total} Orders</Text>
           </View>
-          <View style={styles.statsGrid}>
-            <View style={styles.gridItem}>
-              <Text style={[styles.gridLabel, { color: colors.subText }]}>Complete</Text>
-              <Text style={[styles.gridValue, { color: colors.success }]}>{ordersData.complete}</Text>
+
+          <View style={{ paddingVertical: 5 }}>
+            {/* Row 1 */}
+            <View style={styles.statsGrid}>
+              <View style={styles.gridItem}>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>Complete</Text>
+                <Text style={[styles.gridValue, { color: colors.success }]}>{ordersData.complete}</Text>
+              </View>
+              <View style={styles.gridItem}>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>Pending</Text>
+                <Text style={[styles.gridValue, { color: colors.warning }]}>{ordersData.pending}</Text>
+              </View>
+              <View style={styles.gridItem}>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>In Process</Text>
+                <Text style={[styles.gridValue, { color: colors.primary }]}>{ordersData.inprocess}</Text>
+              </View>
             </View>
-            <View style={styles.gridItem}>
-              <Text style={[styles.gridLabel, { color: colors.subText }]}>Pending</Text>
-              <Text style={[styles.gridValue, { color: colors.warning }]}>{ordersData.pending}</Text>
-            </View>
-            <View style={styles.gridItem}>
-              <Text style={[styles.gridLabel, { color: colors.subText }]}>Urgent</Text>
-              <Text style={[styles.gridValue, { color: colors.danger }]}>{ordersData.totalUrgent}</Text>
+
+            {/* Row 2 */}
+            <View style={[styles.statsGrid, { marginTop: 20 }]}>
+              <View style={styles.gridItem}>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>Delivered</Text>
+                <Text style={[styles.gridValue, { color: colors.text }]}>{ordersData.delivered}</Text>
+              </View>
+              <View style={styles.gridItem}>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>Urgent</Text>
+                <Text style={[styles.gridValue, { color: colors.danger }]}>{ordersData.totalUrgent}</Text>
+              </View>
+              {/* Empty item to balance grid alignment */}
+              <View style={styles.gridItem} />
             </View>
           </View>
         </TouchableOpacity>
@@ -628,7 +653,13 @@ export default function AdminDashboard() {
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <FlatList
-              data={modalData.sort((a, b) => (a.status === 'pending' ? -1 : 1))}
+              data={modalData
+                .filter(item =>
+                  item.status === 'pending' || item.status === 'inprocess'
+                )
+                .sort((a, b) => (a.status === 'pending' ? -1 : 1))
+              }
+
               keyExtractor={(item, idx) => idx.toString()}
               renderItem={({ item }) => (
                 <TouchableOpacity

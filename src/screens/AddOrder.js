@@ -142,7 +142,7 @@ const AddOrder = ({ navigation, route }) => {
   const [loading, setLoading] = useState(false);
   const [image, setImage] = useState('');
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('03447939994');
+  const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [errors, setErrors] = useState({});
 

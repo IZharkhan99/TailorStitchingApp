@@ -157,11 +157,11 @@ const OtpVerification = ({ navigation, route }) => {
         // New registration
         let userDoc = {
           uid: UsersInfo.Phone,
-          Name: 'No Name',
+          Name: UsersInfo.Name,
           Phone: UsersInfo.Phone,
           Password: UsersInfo.Password,
           Image: '',
-          Address: '',
+          Address: UsersInfo.Address,
           Location: {
             latitude: location?.latitude ?? 0,
             longitude: location?.longitude ?? 0,

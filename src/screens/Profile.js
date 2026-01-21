@@ -16,7 +16,9 @@ import {
   ActivityIndicator,
   Platform,
   StatusBar,
-  Animated
+  Animated,
+  Linking,
+  Share
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -359,6 +361,33 @@ export default function ProfileScreen({ navigation }) {
     }
   };
 
+  // --- NEW HANDLERS FOR TABS ---
+  const openHowToUse = () => {
+    // Navigate to YouTube or Facebook
+    Linking.openURL('https://www.youtube.com');
+  };
+
+  const onShareApp = async () => {
+    try {
+      await Share.share({
+        message: 'Check out this amazing Tailor App! Download it now.',
+      });
+    } catch (error) {
+      Alert.alert(error.message);
+    }
+  };
+
+  const onContactUs = () => {
+    const phoneNumber = '03447939994'; // without + for now
+    const message = 'Hello, I need support';
+
+    const url = `https://wa.me/92${phoneNumber.slice(1)}?text=${encodeURIComponent(message)}`;
+
+    Linking.openURL(url).catch(err =>
+      console.error('Failed to open WhatsApp', err)
+    );
+  };
+
   // --- UI COMPONENTS ---
 
   const SettingItem = ({ icon, title, onPress, highlight, isDestructive, rightElement }) => (
@@ -442,6 +471,8 @@ export default function ProfileScreen({ navigation }) {
         {/* Section: Business */}
         <Text style={[styles.sectionHeader, { color: colors.subText }]}>BUSINESS MANAGEMENT</Text>
         <View style={[styles.sectionContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
+          <SettingItem icon="📺" title="How to use?" onPress={openHowToUse} />
+          <View style={[styles.separator, { backgroundColor: colors.divider }]} />
           <SettingItem
             icon={icons.edit}
             title="Cost List"
@@ -468,6 +499,12 @@ export default function ProfileScreen({ navigation }) {
         {/* Section: Support */}
         <Text style={[styles.sectionHeader, { color: colors.subText }]}>SUPPORT</Text>
         <View style={[styles.sectionContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
+          <SettingItem icon="📤" title="Share App" onPress={onShareApp} />
+          <View style={[styles.separator, { backgroundColor: colors.divider }]} />
+          <SettingItem icon="📱" title="Contact Us" onPress={onContactUs} />
+          <View style={[styles.separator, { backgroundColor: colors.divider }]} />
+          <SettingItem icon="⚠️" title="Report Problem" onPress={() => navigation.navigate("ReportProblem")} />
+          <View style={[styles.separator, { backgroundColor: colors.divider }]} />
           <SettingItem icon="📖" title="Terms & Conditions" onPress={() => setShowTerms(true)} />
           <View style={[styles.separator, { backgroundColor: colors.divider }]} />
           <SettingItem icon="❓" title="FAQs" onPress={() => setShowFAQs(true)} />
