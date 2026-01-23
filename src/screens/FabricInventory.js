@@ -14,7 +14,9 @@ import {
   Dimensions,
   SafeAreaView,
   StatusBar,
-  Switch
+  Switch,
+  KeyboardAvoidingView,
+  Platform
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -37,9 +39,7 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 const { width } = Dimensions.get('window');
 
 // Placeholder function for the existing Supabase upload logic
-// Assuming this is imported from '../Supabase/uploadImageToSupabase'
 const uploadImageToSupabase = async (uri) => {
-  // Simulate upload for this refactor if actual module is missing in context
   return uri;
 };
 
@@ -185,7 +185,6 @@ export default function FabricInventory({ navigation }) {
       if (result.assets && result.assets.length > 0) {
         setUploading(true);
         // In a real app, integrate uploadImageToSupabase here
-        // For now, we simulate success with local URI or assume function availability
         const newImages = result.assets.map(a => a.uri);
         setForm(prev => ({ ...prev, images: [...prev.images, ...newImages] }));
         setUploading(false);
@@ -266,7 +265,6 @@ export default function FabricInventory({ navigation }) {
     >
       <Image
         source={item.images?.[0] ? { uri: item.images[0] } : require('../Resource/profile_fill.png')} 
-        // Note: Assuming a placeholder exists or using the one from reference logic
         style={[styles.cardImage, { backgroundColor: colors.highlightCard }]}
       />
       
@@ -340,26 +338,27 @@ export default function FabricInventory({ navigation }) {
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
 
-      {/* --- ADD/EDIT MODAL --- */}
+      {/* --- ADD/EDIT MODAL (Bottom Sheet Style) --- */}
       <Modal
         visible={showFormModal}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setShowFormModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setShowFormModal(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>
                 {isEditing ? 'Edit Fabric' : 'New Fabric'}
               </Text>
               <TouchableOpacity onPress={() => setShowFormModal(false)}>
-                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
-            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
               {/* Image Uploader */}
               <ScrollView horizontal style={styles.imageScroll} showsHorizontalScrollIndicator={false}>
                  <TouchableOpacity 
@@ -437,10 +436,10 @@ export default function FabricInventory({ navigation }) {
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* --- DELETE CONFIRMATION MODAL --- */}
+      {/* --- DELETE CONFIRMATION MODAL (Alert Style) --- */}
       <Modal
         visible={showDeleteModal}
         transparent
@@ -448,25 +447,29 @@ export default function FabricInventory({ navigation }) {
         onRequestClose={() => setShowDeleteModal(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { width: 300, backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Delete Fabric</Text>
-            <Text style={{ textAlign: 'center', color: colors.subText, marginVertical: 15 }}>
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
+              <Text style={{ fontSize: 32 }}>⚠️</Text>
+            </View>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Delete Fabric</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
               Are you sure you want to delete this fabric from your inventory?
             </Text>
             
-            <TouchableOpacity
-              style={[styles.dangerButton, { backgroundColor: '#FFEEED' }]}
-              onPress={handleDelete}
-            >
-              <Text style={[styles.dangerButtonText, { color: colors.danger }]}>Delete</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity
-              style={[styles.secondaryButton, { marginTop: 10 }]}
-              onPress={() => setShowDeleteModal(false)}
-            >
-              <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
-            </TouchableOpacity>
+            <View style={styles.modalActionRow}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
+                onPress={() => setShowDeleteModal(false)}
+              >
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
+                onPress={handleDelete}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -479,10 +482,6 @@ const styles = StyleSheet.create({
   headerContainer: {
     paddingHorizontal: 16,
     paddingVertical: 12,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '700',
   },
   searchContainer: {
     paddingHorizontal: 16,
@@ -586,43 +585,101 @@ const styles = StyleSheet.create({
     lineHeight: 34,
     marginTop: -2,
   },
-  // Modal
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
+  
+  // --- NEW MODAL STYLES (Matched to Reference) ---
+  modalOverlay: { 
+    flex: 1, 
+    justifyContent: 'flex-end', 
+    backgroundColor: 'rgba(0,0,0,0.5)' 
   },
-  modalContent: {
-    width: width * 0.9,
-    maxHeight: '80%',
-    borderRadius: 20,
+  modalBackdrop: { 
+    flex: 1 
+  },
+  // Bottom Sheet Style
+  bottomSheetContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
+    paddingBottom: 40,
+    minHeight: '40%',
+    maxHeight: '90%',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
     elevation: 10,
   },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  dragIndicator: { 
+    width: 40, 
+    height: 4, 
+    backgroundColor: '#E5E7EB', 
+    borderRadius: 2, 
+    alignSelf: 'center', 
+    marginBottom: 20 
+  },
+  sheetHeader: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center', 
+    marginBottom: 20 
+  },
+  sheetTitle: { 
+    fontSize: 20, 
+    fontWeight: '700' 
+  },
+  // Alert Style
+  alertContent: {
+    width: width * 0.85,
+    maxWidth: 340,
+    borderRadius: 20,
+    padding: 24,
     alignItems: 'center',
-    marginBottom: 10,
+    alignSelf: 'center',
+    marginBottom: 'auto',
+    marginTop: 'auto',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10,
   },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '700',
+  iconCircle: { 
+    width: 60, 
+    height: 60, 
+    borderRadius: 30, 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    marginBottom: 16 
   },
-  closeX: {
-    fontSize: 24,
-    fontWeight: '400',
+  modalTitle: { 
+    fontSize: 20, 
+    fontWeight: '700', 
+    marginBottom: 8, 
+    textAlign: 'center' 
   },
-  divider: {
-    height: 1,
-    width: '100%',
-    marginBottom: 16,
+  modalMessage: { 
+    fontSize: 15, 
+    textAlign: 'center', 
+    marginBottom: 24, 
+    lineHeight: 22, 
+    opacity: 0.8 
   },
+  modalActionRow: { 
+    flexDirection: 'row', 
+    width: '100%' 
+  },
+  modalButton: { 
+    paddingVertical: 12, 
+    borderRadius: 10, 
+    alignItems: 'center', 
+    justifyContent: 'center' 
+  },
+  modalButtonText: { 
+    fontSize: 16, 
+    fontWeight: '600' 
+  },
+  // ----------------------------------------------------
+
   label: {
     fontSize: 14,
     fontWeight: '600',
@@ -679,22 +736,5 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '700',
-  },
-  dangerButton: {
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    width: '100%',
-  },
-  dangerButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  secondaryButton: {
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryButtonText: {
-    fontSize: 16,
   },
 });

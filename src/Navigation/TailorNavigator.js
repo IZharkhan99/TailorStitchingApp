@@ -5,7 +5,6 @@ import TabNavigator from '../Navigation/TabNavigator';
 import EditProfile from '../screens/EditProfile';
 import Notification from '../screens/Notification';
 import Customer from '../screens/Customer';
-import AddCustomer from '../screens/AddCustomer';
 import CreateTemplates from '../screens/CreateTemplates';
 import ShopExpenses from '../screens/ShopExpenses';
 import CustomerHistory from '../screens/CustomerHistory';
@@ -51,9 +50,8 @@ export default function TailorNavigator() {
       <Stack.Screen name="EditProfile" component={EditProfile} />
       <Stack.Screen name="Notification" component={Notification} />
       <Stack.Screen name="Customer" component={Customer} />
-      <Stack.Screen name="AddCustomer" component={AddCustomer} />
       <Stack.Screen name="CreateTemplates" component={CreateTemplates} options={{ headerShown: true }} />
-      <Stack.Screen name="ShopExpenses" component={ShopExpenses} />
+      <Stack.Screen name="ShopExpenses" component={ShopExpenses} options={{headerShown:false}}/>
       <Stack.Screen name="CustomerHistory" component={CustomerHistory} />
       <Stack.Screen name="ChatListScreen" component={ChatListScreen} options={{ headerShown: false }} />
       <Stack.Screen name="ChatScreen" component={ChatScreen} options={{ headerShown: false }} />

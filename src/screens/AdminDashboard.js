@@ -15,7 +15,9 @@ import {
   ActivityIndicator,
   Dimensions,
   StatusBar,
-  RefreshControl
+  RefreshControl,
+  KeyboardAvoidingView,
+  Platform
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { getApp } from '@react-native-firebase/app';
@@ -302,47 +304,57 @@ export default function AdminDashboard() {
         // 2. Filter for Period stats
         const periodOrders = orders.filter(o => o.orderAt && isDateInPeriod(o.orderAt, periodOption, customFrom, customTo));
 
-        periodOrders.forEach(o => {
-          console.log("================", o);
-          const status = o.Status?.toLowerCase();
-          const isUrgent = o.orderType?.toLowerCase() === 'urgent';
-          const paid = Number(o.AmountStatus?.Paid || 0);
+       periodOrders.forEach(o => {
+  const status = o.Status?.toLowerCase();
+  const isUrgent = o.orderType?.toLowerCase() === 'urgent';
+  const paid = Number(o.AmountStatus?.Paid || 0);
 
-          // Track stats for all relevant statuses
-          if (['pending', 'complete', 'inprocess', 'finished'].includes(status)) {
-            stats.total++;
-            stats.paidAmount += paid;
+  // Define what we consider "Active" (not yet finished)
+  const isPending = status === 'pending';
+  const isInProcess = status === 'inprocess';
+  const isComplete = status === 'complete';
+  const isDelivered = status === 'finished';
 
-            if (status === 'complete') {
-              stats.complete++;
-              isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
-            } else if (status === 'pending') {
-              stats.pending++;
-              if (isUrgent) stats.urgentPending++;
-            } else if (status === 'inprocess') {
-              stats.inprocess++;
-            } else if (status === 'finished') {
-              stats.delivered++;
-            }
+  if (['pending', 'complete', 'inprocess', 'finished'].includes(status)) {
+    stats.total++;
+    stats.paidAmount += paid;
 
-            // Track total urgent regardless of status if it's in the active list
-            if (isUrgent) stats.totalUrgent++;
+    // Handle Pending Logic
+    if (isPending) {
+      stats.pending++;
+      if (isUrgent) stats.urgentPending++;
+    } 
+    
+    // Handle Urgent Logic: Only count toward "Total Urgent" if NOT finished/complete
+    // This addresses your requirement that finished items shouldn't show in urgent counts
+    if (isUrgent && (isPending)) {
+      stats.totalUrgent++;
+    }
 
-            // Filter for modal list
-            filteredList.push({
-              id: docSnap.id,
-              customer: data.name,
-              address: data.address,
-              phone: data.phone,
-              status,
-              urgent: isUrgent,
-              date: o.orderAt,
-              // Try to get order specific image first, then customer image
-              image: o.image || o.Image || data.Image || data.image || 'https://via.placeholder.com/100',
-              amountStatus: o.AmountStatus
-            });
-          }
-        });
+    // Standard Status Tracking
+    if (isComplete) {
+      stats.complete++;
+      isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
+    } else if (isInProcess) {
+      stats.inprocess++;
+    } else if (isDelivered) {
+      stats.delivered++;
+    }
+
+    // Filter for modal list (remains the same)
+    filteredList.push({
+      id: docSnap.id,
+      customer: data.name,
+      address: data.address,
+      phone: data.phone,
+      status,
+      urgent: isUrgent,
+      date: o.orderAt,
+      image: o.image || o.Image || data.Image || data.image || 'https://via.placeholder.com/100',
+      amountStatus: o.AmountStatus
+    });
+  }
+});
       });
 
       setModalData(filteredList);
@@ -641,14 +653,16 @@ export default function AdminDashboard() {
         />
       )}
 
-      {/* --- GENERIC LIST MODAL (ORDERS) --- */}
-      <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)}>
+      {/* --- GENERIC LIST MODAL (ORDERS) - BOTTOM SHEET --- */}
+      <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>{modalTitle}</Text>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setModalVisible(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>{modalTitle}</Text>
               <TouchableOpacity onPress={() => setModalVisible(false)}>
-                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -659,7 +673,6 @@ export default function AdminDashboard() {
                 )
                 .sort((a, b) => (a.status === 'pending' ? -1 : 1))
               }
-
               keyExtractor={(item, idx) => idx.toString()}
               renderItem={({ item }) => (
                 <TouchableOpacity
@@ -692,14 +705,16 @@ export default function AdminDashboard() {
         </View>
       </Modal>
 
-      {/* --- UNPAID USERS MODAL --- */}
-      <Modal visible={unpaidDueUserModal} transparent animationType="fade" onRequestClose={() => setUnpaidDueUserModal(false)}>
+      {/* --- UNPAID USERS MODAL - BOTTOM SHEET --- */}
+      <Modal visible={unpaidDueUserModal} animationType="slide" transparent onRequestClose={() => setUnpaidDueUserModal(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>{modalTitle}</Text>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setUnpaidDueUserModal(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>{modalTitle}</Text>
               <TouchableOpacity onPress={() => setUnpaidDueUserModal(false)}>
-                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -726,11 +741,19 @@ export default function AdminDashboard() {
         </View>
       </Modal>
 
-      {/* --- PAYMENT ENTRY MODAL --- */}
-      <Modal visible={paymentModalVisible} transparent animationType="slide" onRequestClose={() => setPaymentModalVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text, marginBottom: 15 }]}>Receiving Payment</Text>
+      {/* --- PAYMENT ENTRY MODAL - BOTTOM SHEET --- */}
+      <Modal visible={paymentModalVisible} animationType="slide" transparent onRequestClose={() => setPaymentModalVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setPaymentModalVisible(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Receiving Payment</Text>
+              <TouchableOpacity onPress={() => setPaymentModalVisible(false)}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
             <Text style={{ color: colors.subText, marginBottom: 20 }}>Enter amount for {selectedDueUser?.name}</Text>
 
             <ScrollView style={{ maxHeight: 300 }}>
@@ -758,26 +781,23 @@ export default function AdminDashboard() {
             <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={handlePaymentUpdate}>
               <Text style={styles.primaryButtonText}>Confirm Payment</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={{ alignItems: 'center', marginTop: 15 }} onPress={() => setPaymentModalVisible(false)}>
-              <Text style={{ color: colors.subText }}>Cancel</Text>
-            </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* --- SETUP REQUIRED MODAL --- */}
-      <Modal visible={setupModalVisible} transparent animationType="slide" onRequestClose={() => { }}>
+      {/* --- SETUP REQUIRED MODAL - ALERT STYLE --- */}
+      <Modal visible={setupModalVisible} transparent animationType="fade" onRequestClose={() => { }}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <View style={{ alignItems: 'center', marginBottom: 15 }}>
-              <Text style={{ fontSize: 40, marginBottom: 10 }}>⚠️</Text>
-              <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Setup Required</Text>
-              <Text style={{ color: colors.subText, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
-                Please complete your shop configuration to use the app effectively. The following items are missing:
-              </Text>
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.warning + '20' }]}>
+              <Text style={{ fontSize: 32 }}>⚠️</Text>
             </View>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Setup Required</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
+              Please complete your shop configuration to use the app effectively.
+            </Text>
 
-            <View style={{ backgroundColor: colors.highlightCard, borderRadius: 10, padding: 15, marginBottom: 20 }}>
+            <View style={{ width: '100%', backgroundColor: colors.highlightCard, borderRadius: 10, padding: 15, marginBottom: 20 }}>
               {missingFeatures.map((item, idx) => (
                 <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                   <Text style={{ color: colors.danger, marginRight: 8, fontSize: 16 }}>•</Text>
@@ -787,37 +807,39 @@ export default function AdminDashboard() {
             </View>
 
             <TouchableOpacity
-              style={[styles.primaryButton, { backgroundColor: colors.primary, marginTop: 0 }]}
+              style={[styles.modalButton, { backgroundColor: colors.primary, width: '100%' }]}
               onPress={() => {
-                setSetupModalVisible(false),
-                  navigation.navigate('Profile');
+                setSetupModalVisible(false);
+                navigation.navigate('Profile');
               }}
             >
-              <Text style={styles.primaryButtonText}>OK, I'll Add Them</Text>
+              <Text style={[styles.modalButtonText, { color: '#FFF' }]}>OK, I'll Add Them</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* --- PERMISSION EXPIRED MODAL --- */}
+      {/* --- PERMISSION EXPIRED MODAL - ALERT STYLE --- */}
       <Modal visible={permissionModalVisible} transparent animationType="fade" onRequestClose={() => { }}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg, alignItems: 'center', paddingVertical: 30 }]}>
-            <Text style={{ fontSize: 50, marginBottom: 15 }}>🔒</Text>
-            <Text style={[styles.modalTitle, { color: colors.danger, fontSize: 22, marginBottom: 10 }]}>Access Expired</Text>
-            <Text style={{ textAlign: 'center', color: colors.subText, fontSize: 15, lineHeight: 22, marginBottom: 25 }}>
-              Your 2-month free trial period has ended. Please contact the administrator to renew your subscription and continue using the services.
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
+              <Text style={{ fontSize: 32 }}>🔒</Text>
+            </View>
+            <Text style={[styles.modalTitle, { color: colors.danger }]}>Access Expired</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
+              Your 2-month free trial period has ended. Please contact the administrator to renew your subscription.
             </Text>
 
             <TouchableOpacity
-              style={[styles.primaryButton, { backgroundColor: colors.danger, width: '100%', marginTop: 0 }]}
+              style={[styles.modalButton, { backgroundColor: colors.danger, width: '100%' }]}
               onPress={() => {
                 const msg = `Name: ${currentUserData?.Name || ''}\nPhone: ${currentUserData?.Phone || ''}\nAddress: ${currentUserData?.Address || ''}`;
                 const url = `whatsapp://send?phone=+923447939994&text=${encodeURIComponent(msg)}`;
                 Linking.openURL(url).catch(() => Alert.alert('Error', 'WhatsApp not installed'));
               }}
             >
-              <Text style={styles.primaryButtonText}>Contact Support</Text>
+              <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Contact Support</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -868,12 +890,96 @@ const styles = StyleSheet.create({
   searchBtn: { paddingHorizontal: 15, justifyContent: 'center', borderRadius: 8 },
   sectionHeader: { fontSize: 12, fontWeight: '700', marginBottom: 10, letterSpacing: 1, textTransform: 'uppercase' },
 
-  // Modals
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' },
-  modalContent: { width: width * 0.9, maxWidth: 400, borderRadius: 20, padding: 24, maxHeight: '80%' },
-  modalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  modalTitle: { fontSize: 20, fontWeight: '700' },
-  closeX: { fontSize: 24, fontWeight: '400' },
+  // --- MODAL STYLES (Modeled after Profile.js) ---
+  modalOverlay: { 
+    flex: 1, 
+    justifyContent: 'flex-end', 
+    backgroundColor: 'rgba(0,0,0,0.5)' 
+  },
+  modalBackdrop: { 
+    flex: 1 
+  },
+  
+  // Bottom Sheet Style
+  bottomSheetContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    minHeight: '40%',
+    maxHeight: '90%',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  dragIndicator: { 
+    width: 40, 
+    height: 4, 
+    backgroundColor: '#E5E7EB', 
+    borderRadius: 2, 
+    alignSelf: 'center', 
+    marginBottom: 20 
+  },
+  sheetHeader: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center', 
+    marginBottom: 20 
+  },
+  sheetTitle: { 
+    fontSize: 20, 
+    fontWeight: '700' 
+  },
+
+  // Alert Style
+  alertContent: {
+    width: width * 0.85,
+    maxWidth: 340,
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 'auto',
+    marginTop: 'auto',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  iconCircle: { 
+    width: 60, 
+    height: 60, 
+    borderRadius: 30, 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    marginBottom: 16 
+  },
+  modalTitle: { 
+    fontSize: 20, 
+    fontWeight: '700', 
+    marginBottom: 8, 
+    textAlign: 'center' 
+  },
+  modalMessage: { 
+    fontSize: 15, 
+    textAlign: 'center', 
+    marginBottom: 24, 
+    lineHeight: 22, 
+    opacity: 0.8 
+  },
+  modalButton: { 
+    paddingVertical: 12, 
+    borderRadius: 10, 
+    alignItems: 'center', 
+    justifyContent: 'center' 
+  },
+  modalButtonText: { 
+    fontSize: 16, 
+    fontWeight: '600' 
+  },
 
   // Order Cards in Modal
   orderCard: { padding: 10, borderRadius: 8, marginBottom: 10, borderWidth: 1, width: '100%' },

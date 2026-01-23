@@ -18,7 +18,8 @@ import {
   StatusBar,
   Animated,
   Linking,
-  Share
+  Share,
+  KeyboardAvoidingView
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -39,6 +40,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 import { useAuth } from '../ContextAPI/AuthProvider';
 import { useTheme } from '../ContextAPI/ThemeProvider';
+import ImageViewerModal from '../Components/ImageViewerModal';
 
 const { width } = Dimensions.get('window');
 
@@ -120,6 +122,8 @@ export default function ProfileScreen({ navigation }) {
   const [userData, setuserData] = useState('');
   const [costListModalData, setCostListModalData] = useState();
   const [isEditing, setIsEditing] = useState(true);
+  const [showImage, setShowImage] = useState(false);
+
 
   useFocusEffect(
     useCallback(() => {
@@ -426,11 +430,14 @@ export default function ProfileScreen({ navigation }) {
         {/* Profile Header */}
         <View style={[styles.profileCard, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <View style={styles.profileHeader}>
+            <TouchableOpacity onPress={() => setShowImage(true)}>
+              <Image
+                source={userData?.Image ? { uri: userData.Image } : profileImage}
+                style={[styles.avatar, { borderColor: colors.border }]}
+              />
+            </TouchableOpacity>
 
-            <Image
-              source={userData?.Image ? { uri: userData.Image } : profileImage}
-              style={[styles.avatar, { borderColor: colors.border }]}
-            />
+
             <View style={styles.profileInfo}>
               <Text style={[styles.nameText, { color: colors.text }]}>
                 {userData.Name?.length > 20 ? userData.Name.slice(0, 20) + '...' : userData.Name}
@@ -530,50 +537,50 @@ export default function ProfileScreen({ navigation }) {
 
       {/* --- MODALS --- */}
 
-      {/* Cost List Modal */}
-      <Modal visible={showCostListModal} transparent animationType="fade" onRequestClose={() => setShowCostListModal(false)}>
+      {/* Cost List Modal (Bottom Sheet) */}
+      <Modal visible={showCostListModal} animationType="slide" transparent onRequestClose={() => setShowCostListModal(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>Cost List</Text>
-              <TouchableOpacity onPress={() => setShowCostListModal(false)} style={styles.closeIconArea}>
-                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setShowCostListModal(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '60%' }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Cost List</Text>
+              <TouchableOpacity onPress={() => setShowCostListModal(false)}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
 
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-            <View style={{ height: 250 }}>
-              {loadingCostList ? (
-                <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 50 }} />
-              ) : (
-                <ScrollView contentContainerStyle={{ paddingBottom: 20 }}>
-                  {costList.sort((a, b) => a.type.localeCompare(b.type)).map((item, idx) => (
-                    <TouchableOpacity
-                      key={item.id || idx}
-                      style={[styles.costRow, { borderColor: colors.border }]}
-                      onLongPress={() => handleLongPressCostRow(idx)}
-                      activeOpacity={0.6}
-                    >
-                      <View style={styles.costRowLeft}>
-                        <View style={[styles.dot, { backgroundColor: colors.primary }]} />
-                        <Text style={[styles.costType, { color: colors.text }]}>{item.type}</Text>
-                      </View>
-                      <View style={styles.costRowRight}>
-                        <Text style={[styles.costAmount, { color: colors.primary }]}>Rs. {item.amount}</Text>
-                        <TouchableOpacity onPress={() => startEditCost(item)} style={styles.miniEditBtn}>
-                          <Image source={icons.edit} style={{ width: 16, height: 16, tintColor: colors.subText }} />
-                        </TouchableOpacity>
-                      </View>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              )}
-            </View>
+            {loadingCostList ? (
+              <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 50 }} />
+            ) : (
+              <ScrollView contentContainerStyle={{ paddingBottom: 20 }}>
+                {costList.sort((a, b) => a.type.localeCompare(b.type)).map((item, idx) => (
+                  <TouchableOpacity
+                    key={item.id || idx}
+                    style={[styles.costRow, { borderColor: colors.border }]}
+                    onLongPress={() => handleLongPressCostRow(idx)}
+                    activeOpacity={0.6}
+                  >
+                    <View style={styles.costRowLeft}>
+                      <View style={[styles.dot, { backgroundColor: colors.primary }]} />
+                      <Text style={[styles.costType, { color: colors.text }]}>{item.type}</Text>
+                    </View>
+                    <View style={styles.costRowRight}>
+                      <Text style={[styles.costAmount, { color: colors.primary }]}>Rs. {item.amount}</Text>
+                      <TouchableOpacity onPress={() => startEditCost(item)} style={styles.miniEditBtn}>
+                        <Image source={icons.edit} style={{ width: 16, height: 16, tintColor: colors.subText }} />
+                      </TouchableOpacity>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
 
             <TouchableOpacity
               onPress={() => { setShowCostModal(true); openAddCostModal(); }}
-              style={[styles.primaryButton, { backgroundColor: colors.primary }]}
+              style={[styles.primaryButton, { backgroundColor: colors.primary, marginTop: 'auto' }]}
             >
               <Text style={styles.primaryButtonText}>+ Add New Cost</Text>
             </TouchableOpacity>
@@ -581,18 +588,18 @@ export default function ProfileScreen({ navigation }) {
         </View>
       </Modal>
 
-      {/* Add/Edit Cost Item Modal */}
-      <Modal visible={showCostModal} transparent animationType="fade" onRequestClose={() => setShowCostModal(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>{isEditing ? 'Edit Item' : 'Add Item'}</Text>
+      {/* Add/Edit Cost Item Modal (Bottom Sheet Form) */}
+      <Modal visible={showCostModal} animationType="slide" transparent onRequestClose={() => setShowCostModal(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setShowCostModal(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>{isEditing ? 'Edit Item' : 'Add Item'}</Text>
               <TouchableOpacity onPress={() => setShowCostModal(false)}>
-                <Text style={[styles.closeX, { color: colors.subText }]}>✕</Text>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
-
-            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
             <View style={styles.formContainer}>
               <Text style={[styles.label, { color: colors.text }]}>Service Type</Text>
@@ -622,76 +629,86 @@ export default function ProfileScreen({ navigation }) {
               <Text style={styles.primaryButtonText}>{isEditing ? 'Update Item' : 'Save Item'}</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Confirmation Modal (Alert Style) */}
       <Modal visible={showRowActionModal} transparent animationType="fade" onRequestClose={() => setShowRowActionModal(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { width: 280, backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Manage Item</Text>
-            <Text style={{ textAlign: 'center', color: colors.subText, marginBottom: 20, marginTop: 5 }}>
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
+              <Text style={{ fontSize: 32 }}>⚠️</Text>
+            </View>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Manage Item</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
               Do you want to delete this cost item?
             </Text>
 
-            <TouchableOpacity
-              style={[styles.dangerButton, { backgroundColor: '#FFEEED' }]}
-              onPress={handleDeleteCost}
-            >
-              <Text style={[styles.dangerButtonText, { color: colors.danger }]}>Delete</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.secondaryButton, { marginTop: 10 }]}
-              onPress={() => setShowRowActionModal(false)}
-            >
-              <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
-            </TouchableOpacity>
+            <View style={styles.modalActionRow}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
+                onPress={() => setShowRowActionModal(false)}
+              >
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
+                onPress={handleDeleteCost}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
 
-      {/* Logout Confirmation Modal */}
+      {/* Logout Confirmation Modal (Alert Style) */}
       <Modal visible={showLogoutModal} transparent animationType="fade" onRequestClose={() => setShowLogoutModal(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { width: 280, backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Log Out</Text>
-            <Text style={{ textAlign: 'center', color: colors.subText, marginBottom: 20, marginTop: 5 }}>
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
+              <Text style={{ fontSize: 32 }}>⚠️</Text>
+            </View>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Log Out</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
               Are you sure you want to log out?
             </Text>
 
-            <TouchableOpacity
-              style={[styles.dangerButton, { backgroundColor: '#FFEEED' }]}
-              onPress={() => { setShowLogoutModal(false); handleLogout(); }}
-            >
-              <Text style={[styles.dangerButtonText, { color: colors.danger }]}>Log Out</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.secondaryButton, { marginTop: 10 }]}
-              onPress={() => setShowLogoutModal(false)}
-            >
-              <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
-            </TouchableOpacity>
+            <View style={styles.modalActionRow}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
+                onPress={() => setShowLogoutModal(false)}
+              >
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
+                onPress={() => { setShowLogoutModal(false); handleLogout(); }}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Log Out</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
 
-      {/* Info Modals (Terms & FAQs) - Simplified Generic Wrapper */}
+      {/* Info Modals (Terms & FAQs) - Bottom Sheet Style */}
       {[
         { visible: showTerms, setVisible: setShowTerms, title: "Terms & Conditions", content: "TermsContent" },
         { visible: showFAQs, setVisible: setShowFAQs, title: "FAQs", content: "FaqContent" }
       ].map((m, i) => (
         <Modal key={i} visible={m.visible} transparent animationType="slide" onRequestClose={() => m.setVisible(false)}>
-          <View style={styles.fullScreenModal}>
-            <View style={[styles.fullScreenModalContent, { backgroundColor: colors.modalBg }]}>
-              <View style={styles.modalHeaderRow}>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>{m.title}</Text>
-                <TouchableOpacity onPress={() => m.setVisible(false)} style={styles.roundCloseBtn}>
-                  <Text style={{ color: '#fff', fontWeight: 'bold' }}>✕</Text>
+          <View style={styles.modalOverlay}>
+            <TouchableOpacity style={styles.modalBackdrop} onPress={() => m.setVisible(false)} activeOpacity={1} />
+            <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '80%' }]}>
+              <View style={styles.dragIndicator} />
+              <View style={styles.sheetHeader}>
+                <Text style={[styles.sheetTitle, { color: colors.text }]}>{m.title}</Text>
+                <TouchableOpacity onPress={() => m.setVisible(false)}>
+                  <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
                 </TouchableOpacity>
               </View>
-              <ScrollView contentContainerStyle={{ padding: 20 }}>
+              <ScrollView contentContainerStyle={{ paddingBottom: 20 }}>
                 {m.content === "TermsContent" ? (
                   <TermsText color={colors.text} />
                 ) : (
@@ -702,6 +719,14 @@ export default function ProfileScreen({ navigation }) {
           </View>
         </Modal>
       ))}
+
+      <ImageViewerModal
+        visible={showImage}
+        imageUri={userData?.Image}
+        onClose={() => setShowImage(false)}
+      />
+
+
 
     </SafeAreaView>
   );
@@ -845,39 +870,100 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-  // Modals
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
+  // --- NEW MODAL STYLES (Matched to ReportProblem.js) ---
+  modalOverlay: { 
+    flex: 1, 
+    justifyContent: 'flex-end', 
+    backgroundColor: 'rgba(0,0,0,0.5)' 
   },
-  modalContent: {
-    width: width * 0.9,
-    maxWidth: 400,
+  modalBackdrop: { 
+    flex: 1 
+  },
+  // Bottom Sheet Style (for Forms/Lists)
+  bottomSheetContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    minHeight: '40%',
+    maxHeight: '90%',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  dragIndicator: { 
+    width: 40, 
+    height: 4, 
+    backgroundColor: '#E5E7EB', 
+    borderRadius: 2, 
+    alignSelf: 'center', 
+    marginBottom: 20 
+  },
+  sheetHeader: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center', 
+    marginBottom: 20 
+  },
+  sheetTitle: { 
+    fontSize: 20, 
+    fontWeight: '700' 
+  },
+  // Alert Style (for Confirmations)
+  alertContent: {
+    width: width * 0.85,
+    maxWidth: 340,
     borderRadius: 20,
     padding: 24,
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 'auto',
+    marginTop: 'auto',
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.25,
-    shadowRadius: 10,
+    shadowRadius: 20,
     elevation: 10,
   },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
+  iconCircle: { 
+    width: 60, 
+    height: 60, 
+    borderRadius: 30, 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    marginBottom: 16 
   },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '700',
+  modalTitle: { 
+    fontSize: 20, 
+    fontWeight: '700', 
+    marginBottom: 8, 
+    textAlign: 'center' 
   },
-  closeX: {
-    fontSize: 24,
-    fontWeight: '400',
-    lineHeight: 24,
+  modalMessage: { 
+    fontSize: 15, 
+    textAlign: 'center', 
+    marginBottom: 24, 
+    lineHeight: 22, 
+    opacity: 0.8 
   },
+  modalActionRow: { 
+    flexDirection: 'row', 
+    width: '100%' 
+  },
+  modalButton: { 
+    paddingVertical: 12, 
+    borderRadius: 10, 
+    alignItems: 'center', 
+    justifyContent: 'center' 
+  },
+  modalButtonText: { 
+    fontSize: 16, 
+    fontWeight: '600' 
+  },
+  // ----------------------------------------------------
+
   divider: {
     height: 1,
     width: '100%',
@@ -924,10 +1010,10 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   input: {
-    borderRadius: 8,
+    borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     fontSize: 16,
   },
   // Buttons
@@ -942,43 +1028,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
-  dangerButton: {
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    width: '100%',
-  },
-  dangerButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  secondaryButton: {
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryButtonText: {
-    fontSize: 16,
-  },
-  // Full Screen Modal (FAQ/Terms)
-  fullScreenModal: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  fullScreenModalContent: {
-    height: '90%',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingTop: 20,
-  },
-  roundCloseBtn: {
-    backgroundColor: '#ccc',
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  // Text Content
   bodyText: {
     fontSize: 15,
     lineHeight: 24,

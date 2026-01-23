@@ -12,7 +12,9 @@ import {
   SafeAreaView,
   ActivityIndicator,
   StatusBar,
-  Dimensions
+  Dimensions,
+  KeyboardAvoidingView,
+  Platform
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -370,19 +372,22 @@ export default function CreateTemplates({ navigation }) {
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
 
-      {/* Main Editor Modal */}
-      <Modal visible={isEditorVisible} animationType="slide" onRequestClose={() => setIsEditorVisible(false)}>
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-            <View style={[styles.modalHeader, { borderBottomColor: colors.divider }]}>
-                <Text style={[styles.headerTitle, { color: colors.text }]}>
-                   {isUpdateMode ? 'Edit Template' : 'New Template'}
-                </Text>
-                <TouchableOpacity onPress={() => setIsEditorVisible(false)} style={styles.closeBtn}>
-                   <Text style={[styles.closeText, { color: colors.primary }]}>Close</Text>
-                </TouchableOpacity>
+      {/* Main Editor Modal (Bottom Sheet Style) */}
+      <Modal visible={isEditorVisible} animationType="slide" transparent onRequestClose={() => setIsEditorVisible(false)}>
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setIsEditorVisible(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '90%' }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+               <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                  {isUpdateMode ? 'Edit Template' : 'New Template'}
+               </Text>
+               <TouchableOpacity onPress={() => setIsEditorVisible(false)}>
+                  <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
+               </TouchableOpacity>
             </View>
 
-            <ScrollView contentContainerStyle={{ padding: 16 }}>
+            <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
                {/* Name Input */}
                <Text style={[styles.label, { color: colors.text }]}>Template Name</Text>
                <TextInput
@@ -494,19 +499,28 @@ export default function CreateTemplates({ navigation }) {
                </TouchableOpacity>
                <View style={{ height: 40 }} />
             </ScrollView>
-        </SafeAreaView>
+          </View>
+        </View>
       </Modal>
 
-      {/* Add Item Modal */}
-      <Modal visible={isAddItemModalVisible} transparent animationType="fade" onRequestClose={() => setIsAddItemModalVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
-              {modalMode === 'step1' ? 'Add Measurement' : modalMode === 'step2section' ? 'Add Section' : 'Add Option'}
-            </Text>
+      {/* Add Item Modal (Bottom Sheet Style) */}
+      <Modal visible={isAddItemModalVisible} animationType="slide" transparent onRequestClose={() => setIsAddItemModalVisible(false)}>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setIsAddItemModalVisible(false)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                {modalMode === 'step1' ? 'Add Measurement' : modalMode === 'step2section' ? 'Add Section' : 'Add Option'}
+              </Text>
+              <TouchableOpacity onPress={() => setIsAddItemModalVisible(false)}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
             <TextInput
               style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text, marginTop: 15 }]}
-              placeholder="Enter icon name"
+              placeholder="Enter name"
               placeholderTextColor={colors.placeholder}
               value={newItemName}
               onChangeText={setNewItemName}
@@ -524,43 +538,42 @@ export default function CreateTemplates({ navigation }) {
               </View>
             )}
 
-            <View style={styles.modalActions}>
-              <TouchableOpacity style={styles.actionBtn} onPress={() => setIsAddItemModalVisible(false)}>
-                 <Text style={{ color: colors.subText }}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.primary, borderRadius: 8 }]} onPress={handleAddItem}>
-                 <Text style={{ color: '#fff', fontWeight: 'bold' }}>Add</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: colors.primary, marginTop: 20 }]}
+              onPress={handleAddItem}
+            >
+              <Text style={styles.primaryBtnText}>Add Item</Text>
+            </TouchableOpacity>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Confirmation Modal (Alert Style) */}
       <Modal visible={isDeleteModalVisible} transparent animationType="fade" onRequestClose={() => setIsDeleteModalVisible(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { width: 280, backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>
-               Confirm Deletion
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
+              <Text style={{ fontSize: 32 }}>⚠️</Text>
+            </View>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Confirm Deletion</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
+              Are you sure you want to delete this {deleteTarget?.type}? This action cannot be undone.
             </Text>
-            <Text style={{ textAlign: 'center', color: colors.subText, marginBottom: 20, marginTop: 10 }}>
-                Are you sure you want to delete this {deleteTarget?.type}? This action cannot be undone.
-            </Text>
-            
-            <TouchableOpacity
-              style={[styles.dangerButton, { backgroundColor: '#FFEEED' }]}
-              onPress={executeDelete}
-            >
-              <Text style={[styles.dangerButtonText, { color: colors.danger }]}>Delete</Text>
-            </TouchableOpacity>
-            
-            <TouchableOpacity
-              style={[styles.secondaryButton, { marginTop: 10 }]
-              }
-              onPress={() => setIsDeleteModalVisible(false)}
-            >
-              <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
-            </TouchableOpacity>
+
+            <View style={styles.modalActionRow}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
+                onPress={() => setIsDeleteModalVisible(false)}
+              >
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
+                onPress={executeDelete}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -605,31 +618,100 @@ const styles = StyleSheet.create({
   },
   fabText: { fontSize: 30, color: '#fff', marginTop: -2 },
   
-  // Modal Styles
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
+  // --- NEW MODAL STYLES (Matched to Profile.js) ---
+  modalOverlay: { 
+    flex: 1, 
+    justifyContent: 'flex-end', 
+    backgroundColor: 'rgba(0,0,0,0.5)' 
   },
-  modalContent: {
-    width: width * 0.85,
-    maxWidth: 400,
-    borderRadius: 20,
+  modalBackdrop: { 
+    flex: 1 
+  },
+  // Bottom Sheet Style
+  bottomSheetContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: 24,
+    paddingBottom: 40,
+    minHeight: '40%',
+    maxHeight: '90%',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
     elevation: 10,
   },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    borderBottomWidth: 1,
+  dragIndicator: { 
+    width: 40, 
+    height: 4, 
+    backgroundColor: '#E5E7EB', 
+    borderRadius: 2, 
+    alignSelf: 'center', 
+    marginBottom: 20 
   },
-  headerTitle: { fontSize: 18, fontWeight: '700' },
-  closeText: { fontSize: 16, fontWeight: '600' },
-  modalTitle: { fontSize: 20, fontWeight: '700', marginBottom: 5 },
-  
+  sheetHeader: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center', 
+    marginBottom: 20 
+  },
+  sheetTitle: { 
+    fontSize: 20, 
+    fontWeight: '700' 
+  },
+  // Alert Style
+  alertContent: {
+    width: width * 0.85,
+    maxWidth: 340,
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 'auto',
+    marginTop: 'auto',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  iconCircle: { 
+    width: 60, 
+    height: 60, 
+    borderRadius: 30, 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    marginBottom: 16 
+  },
+  modalTitle: { 
+    fontSize: 20, 
+    fontWeight: '700', 
+    marginBottom: 8, 
+    textAlign: 'center' 
+  },
+  modalMessage: { 
+    fontSize: 15, 
+    textAlign: 'center', 
+    marginBottom: 24, 
+    lineHeight: 22, 
+    opacity: 0.8 
+  },
+  modalActionRow: { 
+    flexDirection: 'row', 
+    width: '100%' 
+  },
+  modalButton: { 
+    paddingVertical: 12, 
+    borderRadius: 10, 
+    alignItems: 'center', 
+    justifyContent: 'center' 
+  },
+  modalButtonText: { 
+    fontSize: 16, 
+    fontWeight: '600' 
+  },
+  // ----------------------------------------------------
+
   // Form Elements
   label: { fontSize: 14, fontWeight: '600', marginBottom: 8, marginTop: 10 },
   input: {
@@ -731,35 +813,4 @@ const styles = StyleSheet.create({
   },
   addButtonText: { fontWeight: '600' },
   buttonRow: { flexDirection: 'row', marginTop: 10 },
-  
-  // Modal Actions
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginTop: 20,
-    gap: 10,
-  },
-  actionBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    minWidth: 80,
-    alignItems: 'center',
-  },
-  dangerButton: {
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    width: '100%',
-  },
-  dangerButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  secondaryButton: {
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryButtonText: {
-    fontSize: 16,
-  },
 });

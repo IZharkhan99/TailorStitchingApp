@@ -70,57 +70,56 @@ export default function CustomerProfile({ navigation }) {
    * 1. Attempt to retrieve document from local cache.
    * 2. If cache misses or fails, fall back to server fetch.
    */
-  const fetchUserData = async () => {
-    setLoading(true);
-    try {
-      const session = await getUserSession();
-      // Handle session structure (object with phone or direct phone string)
-      const uniquePhone = session?.phone;
+ const fetchUserData = async () => {
+  setLoading(true);
 
-      if (!uniquePhone) {
-        console.log('No valid phone found in session');
-        setLoading(false);
-        return;
-      }
+  try {
+    const session = await getUserSession();
+    const uniquePhone = session?.phone;
 
-      const db = getFirestore();
-      const userDocRef = doc(db, 'UsersData', uniquePhone);
-
-      let fetchedData = null;
-
-      // 1. Try Cache
-      try {
-        const docSnap = await getDocFromCache(userDocRef);
-        if (docSnap.exists()) {
-          fetchedData = docSnap.data();
-        }
-      } catch (e) {
-        // Cache miss is expected if first load
-        console.log('Cache miss, fetching from server...');
-      }
-
-      // 2. Fallback to Server if cache failed or empty
-      if (!fetchedData) {
-        try {
-          const serverSnap = await getDocFromServer(userDocRef);
-          if (serverSnap.exists()) {
-            fetchedData = serverSnap.data();
-          }
-        } catch (serverError) {
-          console.error('Server fetch failed:', serverError);
-        }
-      }
-
-      if (fetchedData) {
-        console.log(uniquePhone, "-----------------------", fetchedData);
-        setUserData(fetchedData);
-      }
-    } catch (error) {
-      console.error('Error fetching user data:', error);
-    } finally {
-      setLoading(false);
+    if (!uniquePhone) {
+      console.log('No valid phone found in session');
+      return;
     }
-  };
+
+    const db = getFirestore();
+    const userDocRef = doc(db, 'UsersData', uniquePhone);
+
+    let fetchedData = null;
+
+    // 1️⃣ Try Cache First
+    try {
+      const cacheSnap = await getDocFromCache(userDocRef);
+      if (cacheSnap.exists()) {
+        fetchedData = cacheSnap.data();
+        console.log('Loaded user from cache',fetchedData);
+      }
+    } catch (cacheError) {
+      // Cache miss is normal on first load
+      console.log('Cache miss, will fetch from server');
+    }
+
+    // 2️⃣ Fallback to Server
+    if (!fetchedData) {
+      const serverSnap = await getDocFromServer(userDocRef);
+      if (serverSnap.exists()) {
+        fetchedData = serverSnap.data();
+        console.log('Loaded user from server');
+      } else {
+        console.log('User document does not exist');
+      }
+    }
+
+    if (fetchedData) {
+      setUserData(fetchedData);
+    }
+  } catch (error) {
+    console.error('Error fetching user data:', error);
+  } finally {
+    setLoading(false);
+  }
+};
+
 
   const confirmLogout = () => setShowLogoutModal(true);
 

@@ -14,6 +14,7 @@ import {
   Alert,
   Linking,
   ActivityIndicator,
+  Dimensions
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -31,6 +32,9 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 import AppIcons from '../Components/AppIcons';
 import SendPushNotification from '../Components/SendPushNotification';
 import formatDateTime from '../Components/formateDateTime';
+import ImageViewerModal from '../Components/ImageViewerModal';
+
+const { width } = Dimensions.get('window');
 
 const icons = {
   search: require('./../Resource/search.png'),
@@ -61,6 +65,7 @@ const PendingOrder = ({ navigation, route }) => {
     highlight: isDark ? '#1A2A3A' : '#E0F7FF',
     overlay: 'rgba(0,0,0,0.6)',
     featureBg: isDark ? '#2C2C2C' : '#f8f9fa',
+    shadow: isDark ? '#000000' : '#8898AA',
   };
 
   // --- STATE ---
@@ -72,10 +77,14 @@ const PendingOrder = ({ navigation, route }) => {
   // Modals
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [actionOrder, setActionOrder] = useState(null); // For the options modal
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [orderToDelete, setOrderToDelete] = useState(null);
 
   // Toggle states within modal
   const [showGarment, setShowGarment] = useState({});
   const [expandedOrders, setExpandedOrders] = useState({});
+
+  const [showImage, setShowImage] = useState(false);
 
   // --- DATA SYNC ---
   useEffect(() => {
@@ -219,39 +228,39 @@ const PendingOrder = ({ navigation, route }) => {
     }
   };
 
-  const handleDeleteOrder = async () => {
-    if (!actionOrder) return;
+  const promptDeleteOrder = () => {
+    if (actionOrder) {
+      setOrderToDelete(actionOrder);
+      setActionOrder(null);
+      setShowDeleteModal(true);
+    }
+  };
 
-    Alert.alert(
-      'Delete Order',
-      'Are you sure? This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete', style: 'destructive', onPress: async () => {
-            try {
-              const session = await getUserSession();
-              const db = getFirestore();
-              const uniquePhone = session?.phone;
-              const customerDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedCustomer.id);
+  const performDeleteOrder = async () => {
+    if (!orderToDelete || !selectedCustomer) return;
 
-              const newOrders = selectedCustomer.allOrdersRef.filter(o => o.id !== actionOrder.id);
+    try {
+      const session = await getUserSession();
+      const db = getFirestore();
+      const uniquePhone = session?.phone;
+      const customerDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedCustomer.id);
 
-              if (newOrders.length === 0) {
-                await deleteDoc(customerDocRef);
-                setSelectedCustomer(null);
-              } else {
-                await updateDoc(customerDocRef, { orders: newOrders });
-              }
-              setActionOrder(null);
-            } catch (e) {
-              console.error('Delete Error', e);
-              Alert.alert('Error', 'Failed to delete order.');
-            }
-          }
-        }
-      ]
-    );
+      const newOrders = selectedCustomer.allOrdersRef.filter(o => o.id !== orderToDelete.id);
+
+      if (newOrders.length === 0) {
+        await deleteDoc(customerDocRef);
+        setSelectedCustomer(null);
+      } else {
+        await updateDoc(customerDocRef, { orders: newOrders });
+      }
+      
+      setShowDeleteModal(false);
+      setOrderToDelete(null);
+    } catch (e) {
+      console.error('Delete Error', e);
+      Alert.alert('Error', 'Failed to delete order.');
+      setShowDeleteModal(false);
+    }
   };
 
   const handleUpdateNavigation = () => {
@@ -356,28 +365,31 @@ const PendingOrder = ({ navigation, route }) => {
         />
       )}
 
-      {/* --- CUSTOMER DETAILS MODAL --- */}
+      {/* --- CUSTOMER DETAILS MODAL (Bottom Sheet) --- */}
       <Modal
         visible={!!selectedCustomer}
         transparent
         animationType="slide"
         onRequestClose={() => setSelectedCustomer(null)}
       >
-        <View style={[styles.modalOverlay, { backgroundColor: colors.overlay }]}>
-          <View style={[styles.modalContainer, { backgroundColor: colors.modalBg }]}>
-            {/* Header */}
-            <View style={[styles.modalHeader, { borderBottomColor: colors.divider }]}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>Order Details</Text>
-              <TouchableOpacity onPress={() => setSelectedCustomer(null)} style={styles.closeBtn}>
-                <Image source={icons.close} style={[styles.closeBtnIcon, { tintColor: colors.subText }]} />
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setSelectedCustomer(null)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '90%' }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Order Details</Text>
+              <TouchableOpacity onPress={() => setSelectedCustomer(null)}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
 
             {selectedCustomer && (
-              <ScrollView contentContainerStyle={styles.modalBody}>
+              <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
                 {/* Customer Info */}
                 <View style={[styles.customerSummary, { borderColor: colors.border }]}>
+                   <TouchableOpacity onPress={() => setShowImage(true)}>
                   <Image source={selectedCustomer.image ? { uri: selectedCustomer.image } : icons.profile} style={styles.summaryAvatar} />
+                  </TouchableOpacity>
                   <View style={styles.customerInfo}>
                     <Text style={[styles.summaryName, { color: colors.text }]}>{selectedCustomer.name}</Text>
                     <Text style={[styles.summarySub, { color: colors.subText }]}>{selectedCustomer.phone}</Text>
@@ -509,35 +521,76 @@ const PendingOrder = ({ navigation, route }) => {
         </View>
       </Modal>
 
-      {/* --- OPTIONS MODAL --- */}
+      {/* --- OPTIONS MODAL (Bottom Sheet) --- */}
       <Modal
         visible={!!actionOrder}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setActionOrder(null)}
       >
-        <TouchableOpacity
-          activeOpacity={1}
-          onPress={() => setActionOrder(null)}
-          style={[styles.modalOverlay, { backgroundColor: 'rgba(0,0,0,0.5)' }]}
-        >
-          <View style={[styles.optionsContainer, { backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.optionsTitle, { color: colors.text }]}>Order Options</Text>
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setActionOrder(null)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Order Options</Text>
+              <TouchableOpacity onPress={() => setActionOrder(null)}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
+              </TouchableOpacity>
+            </View>
 
-            <TouchableOpacity style={styles.optionItem} onPress={() => handleCompleteOrder(actionOrder.id, 'Complete')}>
-              <Text style={[styles.optionText, { color: colors.success }]}>Mark as Completed</Text>
-            </TouchableOpacity>
+            <View style={{ paddingBottom: 20 }}>
+                <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={() => handleCompleteOrder(actionOrder.id, 'Complete')}>
+                  <Text style={[styles.actionSheetText, { color: colors.success }]}>Mark as Completed</Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity style={styles.optionItem} onPress={handleUpdateNavigation}>
-              <Text style={[styles.optionText, { color: colors.primary }]}>Edit Order</Text>
-            </TouchableOpacity>
+                <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={handleUpdateNavigation}>
+                  <Text style={[styles.actionSheetText, { color: colors.primary }]}>Edit Order</Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity style={[styles.optionItem, { borderBottomWidth: 0 }]} onPress={handleDeleteOrder}>
-              <Text style={[styles.optionText, { color: colors.danger }]}>Delete Order</Text>
-            </TouchableOpacity>
+                <TouchableOpacity style={[styles.actionSheetRow, { borderBottomWidth: 0 }]} onPress={promptDeleteOrder}>
+                  <Text style={[styles.actionSheetText, { color: colors.danger }]}>Delete Order</Text>
+                </TouchableOpacity>
+            </View>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
+
+      {/* --- DELETE CONFIRMATION MODAL (Alert Style) --- */}
+      <Modal visible={showDeleteModal} transparent animationType="fade" onRequestClose={() => setShowDeleteModal(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
+              <Text style={{ fontSize: 32 }}>⚠️</Text>
+            </View>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Delete Order</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
+              Are you sure? This cannot be undone.
+            </Text>
+
+            <View style={styles.modalActionRow}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
+                onPress={() => setShowDeleteModal(false)}
+              >
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
+                onPress={performDeleteOrder}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <ImageViewerModal
+        visible={showImage}
+        imageUri={selectedCustomer?.image}
+        onClose={() => setShowImage(false)}
+      />
 
     </SafeAreaView>
   );
@@ -568,14 +621,110 @@ const styles = StyleSheet.create({
   subText: { fontSize: 13, marginTop: 1 },
   chevron: { fontSize: 22, opacity: 0.5, marginRight: 4 },
 
-  // Modal
-  modalOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalContainer: { width: '100%', maxHeight: '90%', borderRadius: 16, overflow: 'hidden', elevation: 10 },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1 },
-  modalTitle: { fontSize: 18, fontWeight: '600' },
-  closeBtn: { padding: 4 },
-  closeBtnIcon: { width: 14, height: 14 },
-  modalBody: { padding: 16 },
+  // --- NEW MODAL STYLES (Matched to Profile.js) ---
+  modalOverlay: { 
+    flex: 1, 
+    justifyContent: 'flex-end', 
+    backgroundColor: 'rgba(0,0,0,0.5)' 
+  },
+  modalBackdrop: { 
+    flex: 1 
+  },
+  // Bottom Sheet Style
+  bottomSheetContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    minHeight: '20%',
+    maxHeight: '95%',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  dragIndicator: { 
+    width: 40, 
+    height: 4, 
+    backgroundColor: '#E5E7EB', 
+    borderRadius: 2, 
+    alignSelf: 'center', 
+    marginBottom: 20 
+  },
+  sheetHeader: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center', 
+    marginBottom: 20 
+  },
+  sheetTitle: { 
+    fontSize: 20, 
+    fontWeight: '700' 
+  },
+  // Alert Style
+  alertContent: {
+    width: width * 0.85,
+    maxWidth: 340,
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 'auto',
+    marginTop: 'auto',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  iconCircle: { 
+    width: 60, 
+    height: 60, 
+    borderRadius: 30, 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    marginBottom: 16 
+  },
+  modalTitle: { 
+    fontSize: 20, 
+    fontWeight: '700', 
+    marginBottom: 8, 
+    textAlign: 'center' 
+  },
+  modalMessage: { 
+    fontSize: 15, 
+    textAlign: 'center', 
+    marginBottom: 24, 
+    lineHeight: 22, 
+    opacity: 0.8 
+  },
+  modalActionRow: { 
+    flexDirection: 'row', 
+    width: '100%' 
+  },
+  modalButton: { 
+    paddingVertical: 12, 
+    borderRadius: 10, 
+    alignItems: 'center', 
+    justifyContent: 'center' 
+  },
+  modalButtonText: { 
+    fontSize: 16, 
+    fontWeight: '600' 
+  },
+  // Action Sheet Rows
+  actionSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+  },
+  actionSheetText: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginLeft: 12,
+  },
 
   // Customer Summary in Modal
   customerSummary: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 10, borderWidth: 1, marginBottom: 16 },
@@ -647,12 +796,6 @@ const styles = StyleSheet.create({
   primaryAction: { flex: 1, padding: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   iconAction: { width: 48, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   btnTextWhite: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
-
-  // Options Modal
-  optionsContainer: { width: '80%', borderRadius: 12, padding: 20, alignItems: 'center' },
-  optionsTitle: { fontSize: 18, fontWeight: 'bold', marginBottom: 16 },
-  optionItem: { width: '100%', paddingVertical: 14, borderBottomWidth: 0.5, borderColor: '#eee', alignItems: 'center' },
-  optionText: { fontSize: 16, fontWeight: '500' }
 });
 
 export default PendingOrder;
