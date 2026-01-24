@@ -66,10 +66,10 @@ const iconList = [
 
 // --- ASSETS (For Customer List) ---
 const icons = {
-  search: require('./../Resource/search.png'), 
+  search: require('./../Resource/search.png'),
   close: require('./../Resource/Close.png'),
-  profile: require('./../Resource/profile.png'), 
-  add: require('./../Resource/add.png'), 
+  profile: require('./../Resource/profile.png'),
+  add: require('./../Resource/add.png'),
 };
 
 // --- CUSTOM MODAL FOR FEEDBACK (Updated to Alert Style) ---
@@ -753,11 +753,10 @@ const Customer = ({ navigation }) => {
   const [filteredCustomers, setFilteredCustomers] = useState([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
-  
+
   // Modal States
-  const [selectedCustomer, setSelectedCustomer] = useState(null); 
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
-  const [loadingDetails, setLoadingDetails] = useState(false);
 
   const [showImage, setShowImage] = useState(false);
 
@@ -777,15 +776,15 @@ const Customer = ({ navigation }) => {
         const app = getApp();
         const db = getFirestore(app);
         const customersRef = collection(db, 'UsersData', uniquePhone, 'Customers');
-        const q = query(customersRef, orderBy('name', 'asc')); 
+        const q = query(customersRef, orderBy('name', 'asc'));
 
         unsubscribe = onSnapshot(q, (snapshot) => {
           const customerList = snapshot.docs.map(docSnapshot => ({
             id: docSnapshot.id,
             ...docSnapshot.data(),
-            designs: [], 
+            designs: [],
           }));
-          
+
           setAllCustomers(customerList);
           if (!search.trim()) {
             setFilteredCustomers(customerList);
@@ -828,7 +827,6 @@ const Customer = ({ navigation }) => {
   // --- ON-DEMAND DATA FETCHING ---
   const handleOpenCustomerDetails = async (customer) => {
     setSelectedCustomer(customer);
-    setLoadingDetails(true);
 
     try {
       const session = await getUserSession();
@@ -851,8 +849,6 @@ const Customer = ({ navigation }) => {
 
     } catch (error) {
       console.error("Error fetching customer designs:", error);
-    } finally {
-      setLoadingDetails(false);
     }
   };
 
@@ -875,7 +871,7 @@ const Customer = ({ navigation }) => {
       for (const subColName of subCollections) {
         const subColRef = collection(db, 'UsersData', uniquePhone, 'Customers', customerId, subColName);
         const subDocsSnap = await getDocs(subColRef);
-        
+
         subDocsSnap.docs.forEach((d) => {
           batch.delete(d.ref);
         });
@@ -904,9 +900,9 @@ const Customer = ({ navigation }) => {
       onPress={() => handleOpenCustomerDetails(item)}
       onLongPress={() => setDeleteTarget(item)}
       style={[
-        styles.card, 
-        { 
-          backgroundColor: colors.card, 
+        styles.card,
+        {
+          backgroundColor: colors.card,
           shadowColor: colors.shadow,
           borderColor: colors.border,
           borderWidth: isDark ? 1 : 0
@@ -922,9 +918,9 @@ const Customer = ({ navigation }) => {
         </Text>
         <Text style={[styles.phoneText, { color: colors.subText }]}>{item.phone}</Text>
         {item.address ? (
-            <Text style={[styles.addressText, { color: colors.subText }]} numberOfLines={1}>
+          <Text style={[styles.addressText, { color: colors.subText }]} numberOfLines={1}>
             {item.address}
-            </Text>
+          </Text>
         ) : null}
       </View>
       <Text style={[styles.chevron, { color: colors.subText }]}>›</Text>
@@ -935,7 +931,7 @@ const Customer = ({ navigation }) => {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
+
       {/* Search Header */}
       <View style={[styles.headerContainer, { backgroundColor: colors.background }]}>
         <View style={[styles.searchBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
@@ -949,7 +945,7 @@ const Customer = ({ navigation }) => {
           />
           {search.length > 0 && (
             <TouchableOpacity onPress={() => setSearch('')}>
-                <Image source={icons.close} style={[styles.clearIcon, { tintColor: colors.subText }]} />
+              <Image source={icons.close} style={[styles.clearIcon, { tintColor: colors.subText }]} />
             </TouchableOpacity>
           )}
         </View>
@@ -958,23 +954,23 @@ const Customer = ({ navigation }) => {
       {/* List */}
       {loading ? (
         <View style={styles.loaderContainer}>
-            <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
       ) : (
         <FlatList
-            data={filteredCustomers}
-            renderItem={renderItem}
-            keyExtractor={item => item.id}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-            initialNumToRender={10}
-            maxToRenderPerBatch={10}
-            windowSize={5}
-            ListEmptyComponent={
+          data={filteredCustomers}
+          renderItem={renderItem}
+          keyExtractor={item => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          ListEmptyComponent={
             <View style={styles.emptyContainer}>
-                <Text style={[styles.emptyText, { color: colors.subText }]}>No customers found</Text>
+              <Text style={[styles.emptyText, { color: colors.subText }]}>No customers found</Text>
             </View>
-            }
+          }
         />
       )}
 
@@ -997,7 +993,7 @@ const Customer = ({ navigation }) => {
         <View style={styles.modalOverlay}>
           <TouchableOpacity style={styles.modalBackdrop} onPress={() => setSelectedCustomer(null)} activeOpacity={1} />
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
-            
+
             {/* Header */}
             <View style={styles.dragIndicator} />
             <View style={styles.sheetHeader}>
@@ -1010,54 +1006,47 @@ const Customer = ({ navigation }) => {
             {/* Content */}
             {selectedCustomer && (
               <View style={{ alignItems: 'center' }}>
-               <TouchableOpacity onPress={() => setShowImage(true)}>
-               <Image
-                    source={selectedCustomer.image ? {uri: selectedCustomer.image} : icons.profile}
+                <TouchableOpacity onPress={() => setShowImage(true)}>
+                  <Image
+                    source={selectedCustomer.image ? { uri: selectedCustomer.image } : icons.profile}
                     style={[styles.modalAvatar, { borderColor: colors.border }]}
-                />
+                  />
                 </TouchableOpacity>
                 <Text style={[styles.modalName, { color: colors.text }]}>{selectedCustomer.name}</Text>
                 <Text style={[styles.modalPhone, { color: colors.primary }]}>{selectedCustomer.phone}</Text>
-                
-                <View style={[styles.infoBox, { backgroundColor: colors.inputBg }]}>
-                    <Text style={[styles.infoLabel, { color: colors.subText }]}>Address</Text>
-                    <Text style={[styles.infoValue, { color: colors.text }]}>
-                        {selectedCustomer.address || 'N/A'}
-                    </Text>
-                </View>
 
-                {loadingDetails && (
-                   <View style={{ marginBottom: 15 }}>
-                     <ActivityIndicator size="small" color={colors.primary} />
-                     <Text style={{ color: colors.subText, fontSize: 10, textAlign: 'center' }}>Syncing history...</Text>
-                   </View>
-                )}
+                <View style={[styles.infoBox, { backgroundColor: colors.inputBg }]}>
+                  <Text style={[styles.infoLabel, { color: colors.subText }]}>Address</Text>
+                  <Text style={[styles.infoValue, { color: colors.text }]}>
+                    {selectedCustomer.address || 'N/A'}
+                  </Text>
+                </View>
 
                 {/* Action Buttons */}
                 <View style={styles.actionRow}>
-                    <TouchableOpacity
-                        style={[styles.actionButton, { backgroundColor: colors.success }]}
-                        onPress={() => {
-                            const cust = selectedCustomer;
-                            setSelectedCustomer(null);
-                            navigation.navigate('Main', {
-                                screen: 'Add',
-                                params: { customer: cust },
-                            });
-                        }}>
-                        <Text style={styles.actionButtonText}>Place Order</Text>
-                    </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.actionButton, { backgroundColor: colors.success }]}
+                    onPress={() => {
+                      const cust = selectedCustomer;
+                      setSelectedCustomer(null);
+                      navigation.navigate('Main', {
+                        screen: 'Add',
+                        params: { customer: cust },
+                      });
+                    }}>
+                    <Text style={styles.actionButtonText}>Place Order</Text>
+                  </TouchableOpacity>
 
-                    <TouchableOpacity
-                        style={[styles.actionButton, { backgroundColor: colors.primary }]}
-                        onPress={() => {
-                            const cust = selectedCustomer;
-                            setSelectedCustomer(null);
-                            setEditingCustomer(cust);
-                            setFormVisible(true);
-                        }}>
-                        <Text style={styles.actionButtonText}>Edit Profile</Text>
-                    </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.actionButton, { backgroundColor: colors.primary }]}
+                    onPress={() => {
+                      const cust = selectedCustomer;
+                      setSelectedCustomer(null);
+                      setEditingCustomer(cust);
+                      setFormVisible(true);
+                    }}>
+                    <Text style={styles.actionButtonText}>Edit Profile</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
             )}
@@ -1084,7 +1073,7 @@ const Customer = ({ navigation }) => {
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
-            <AddCustomerView 
+            <AddCustomerView
               onBack={() => setFormVisible(false)}
               initialCustomer={editingCustomer}
               navigation={navigation}
@@ -1109,19 +1098,19 @@ const Customer = ({ navigation }) => {
             <Text style={[styles.alertMessage, { color: colors.subText }]}>
               Are you sure you want to delete {deleteTarget?.name}? This action cannot be undone.
             </Text>
-            
+
             <View style={styles.alertActionRow}>
-                <TouchableOpacity 
-                    style={[styles.alertButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 10 }]} 
-                    onPress={() => setDeleteTarget(null)}>
-                    <Text style={[styles.alertButtonText, { color: colors.text }]}>Cancel</Text>
-                </TouchableOpacity>
-                
-                <TouchableOpacity 
-                    style={[styles.alertButton, { backgroundColor: colors.danger, flex: 1 }]} 
-                    onPress={confirmDelete}>
-                    <Text style={[styles.alertButtonText, { color: '#FFF' }]}>Delete</Text>
-                </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.alertButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 10 }]}
+                onPress={() => setDeleteTarget(null)}>
+                <Text style={[styles.alertButtonText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.alertButton, { backgroundColor: colors.danger, flex: 1 }]}
+                onPress={confirmDelete}>
+                <Text style={[styles.alertButtonText, { color: '#FFF' }]}>Delete</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
@@ -1184,7 +1173,7 @@ const styles = StyleSheet.create({ // Updated to match CompleteOrder.js styles
     padding: 12,
     borderRadius: 12,
     marginBottom: 10,
-    elevation: 2, 
+    elevation: 2,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
@@ -1426,7 +1415,7 @@ const formStyles = StyleSheet.create({
   // --- MODAL & ALERT STYLES (Duplicated for Form View) ---
   modalOverlay: {
     flex: 1,
-    justifyContent: 'flex-end',
+    alignItems: 'center',
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   modalBackdrop: {

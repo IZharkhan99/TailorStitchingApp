@@ -9,16 +9,16 @@ import {
   TouchableOpacity,
   Modal,
   ScrollView,
+  Alert,
   TextInput,
   ActivityIndicator,
   RefreshControl,
   StatusBar,
-  Dimensions,
   KeyboardAvoidingView,
   Platform,
-  Alert,
+  Linking,
+  PermissionsAndroid
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
 import {
   getFirestore,
   collection,
@@ -36,13 +36,12 @@ import normalizePhone from '../Components/normalizePhone';
 import SendPushNotification from '../Components/SendPushNotification';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 
-const { width } = Dimensions.get('window');
-
-// --- ICONS (Placeholder or from Reference) ---
+// --- ICONS ---
 const icons = {
   search: require('./../Resource/search.png'),
   close: require('./../Resource/Close.png'),
   profile: require('./../Resource/profile.png'),
+  whatsapp: require('./../Resource/whatsapp.png'), // Assuming you have this or use a placeholder
 };
 
 const CompleteOrder = ({ navigation }) => {
@@ -80,29 +79,18 @@ const CompleteOrder = ({ navigation }) => {
   const [modalVisible, setModalVisible] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderAmounts, setOrderAmounts] = useState([]);
-  
-  // Dynamic Pricing State
-  const [subTotal, setSubTotal] = useState('0');
-  const [discountPercent, setDiscountPercent] = useState('0');
-  const [grandTotal, setGrandTotal] = useState('0');
-  const [unPaidTotal, setUnPaidTotal] = useState('0');
+  const [expandedOrders, setExpandedOrders] = useState({}); // Track expanded items
 
-  // Receipt State
+  // Financials
+  const [discount, setDiscount] = useState('');
+  const [totals, setTotals] = useState({ subtotal: 0, paid: 0, unpaid: 0, netTotal: 0, balance: 0 });
+
+  // Invoice / Receipt Modal
   const [recipModel, setRecipModel] = useState(false);
-  const [invoiceId, setInvoiceId] = useState('');
   const viewShotRef = useRef();
-
-  // Custom Alert State
-  const [alertVisible, setAlertVisible] = useState(false);
-  const [alertConfig, setAlertConfig] = useState({
-    title: '',
-    message: '',
-    type: 'success', // success, error
-    onConfirm: null,
-  });
+  const [sharing, setSharing] = useState(false);
 
   // --- DATA LOADING ---
-
   const fetchCostList = async () => {
     try {
       const db = getFirestore();
@@ -111,18 +99,13 @@ const CompleteOrder = ({ navigation }) => {
       if (!shopPhone) return;
 
       const costListRef = collection(db, 'UsersData', shopPhone, 'CostList');
-
-      // Offline-first strategy: Try cache, fallback to server
       let snapshot;
       try {
         snapshot = await getDocsFromCache(costListRef);
       } catch (e) {
         snapshot = await getDocsFromServer(costListRef);
       }
-
-      if (snapshot.empty) {
-        snapshot = await getDocsFromServer(costListRef);
-      }
+      if (snapshot.empty) snapshot = await getDocsFromServer(costListRef);
 
       const costData = {};
       snapshot.forEach(docSnap => {
@@ -159,9 +142,7 @@ const CompleteOrder = ({ navigation }) => {
         } catch (e) {
           querySnapshot = await getDocsFromServer(ordersRef);
         }
-        if (querySnapshot.empty) {
-          querySnapshot = await getDocsFromServer(ordersRef);
-        }
+        if (querySnapshot.empty) querySnapshot = await getDocsFromServer(ordersRef);
       }
 
       const grouped = {};
@@ -170,10 +151,7 @@ const CompleteOrder = ({ navigation }) => {
         const customer = { id: docSnap.id, ...data };
 
         if (customer.orders && Array.isArray(customer.orders)) {
-          const completeOrders = customer.orders.filter(
-            o => o.Status === 'complete'
-          );
-
+          const completeOrders = customer.orders.filter(o => o.Status === 'complete');
           if (completeOrders.length > 0) {
             const key = `${customer.name}_${customer.phone}`;
             if (!grouped[key]) {
@@ -210,7 +188,7 @@ const CompleteOrder = ({ navigation }) => {
     const lower = text.toLowerCase();
     const filtered = list.filter(
       item =>
-        item.name?.toLowerCase().includes(lower) ||
+
         normalizePhone(item.phone)?.toString().includes(lower)
     );
     setOrders(filtered);
@@ -220,143 +198,181 @@ const CompleteOrder = ({ navigation }) => {
     applyFilter(search, allCustomers);
   }, [search, allCustomers]);
 
-  // --- DYNAMIC PRICING LOGIC ---
-
-  // Recalculate Subtotal when selection changes
+  // --- CALCULATIONS ---
   useEffect(() => {
     if (!Array.isArray(orderAmounts) || orderAmounts.length === 0) {
-      setSubTotal('0');
-      setGrandTotal('0');
-      setUnPaidTotal('0');
+      setTotals({ subtotal: 0, paid: 0, unpaid: 0, netTotal: 0, balance: 0 });
       return;
     }
 
-    let totalCost = 0;
-    let currentPaid = 0;
+    let subtotal = 0;
+    let totalPaid = 0;
 
-    orderAmounts.forEach((o, idx) => {
-      if (o?.selected) {
-        // Calculate original cost for this item
-        const order = selectedOrder?.orders?.[idx] || {};
-        const label = order.orderTypeBottom?.toLowerCase();
-        const cost = Number(costList?.[label] ?? 0);
-        totalCost += cost;
-        currentPaid += Number(o.paid || 0);
+    // Calculate totals for SELECTED orders only
+    orderAmounts.forEach(o => {
+      if (o.isSelected) {
+        const p = Number(o.paid || 0);
+        const u = Number(o.unpaid || 0);
+        subtotal += (p + u);
+        totalPaid += p;
       }
     });
 
-    setSubTotal(totalCost.toString());
-    setGrandTotal(currentPaid.toString());
-    setUnPaidTotal((totalCost - currentPaid).toString());
-    
-    // Reset discount visual if amounts are manually messed with, 
-    // or calculate implied discount. For simplicity, we reset % if manual edits happen.
-    // But here we just set the initial state.
-  }, [orderAmounts, costList, selectedOrder]);
+    const discountVal = parseFloat(discount) || 0;
+    const netTotal = Math.max(subtotal - discountVal, 0);
+    const balance = Math.max(netTotal - totalPaid, 0);
 
+    setTotals({
+      subtotal,
+      paid: totalPaid,
+      unpaid: subtotal - totalPaid,
+      netTotal,
+      balance
+    });
+  }, [orderAmounts, discount]);
+
+  // --- HANDLERS ---
   const handleOpenModal = (item) => {
     setSelectedOrder(item);
     setModalVisible(true);
-    setDiscountPercent('0');
-    setInvoiceId(`INV-${Math.floor(100000 + Math.random() * 900000)}`);
+    setDiscount('');
+    setExpandedOrders({});
 
     const initialAmounts = (item.orders || []).map(order => {
       const label = order.orderTypeBottom?.toLowerCase();
       const cost = costList?.[label] ?? 0;
       return {
-        selected: true, // Default to selected
         paid: cost.toString(),
         unpaid: '0',
         originalCost: cost,
+        isSelected: true // Default to selected
       };
     });
     setOrderAmounts(initialAmounts);
   };
 
-  const handleSelectToggle = (idx) => {
-    const newAmounts = [...orderAmounts];
-    if (newAmounts[idx]) {
+  const toggleExpand = (idx) => {
+    setExpandedOrders(prev => ({
+      ...prev,
+      [idx]: !prev[idx]
+    }));
+  };
+
+  const toggleSelection = (idx) => {
+    setOrderAmounts(prev => {
+      const newAmounts = [...prev];
       newAmounts[idx] = {
         ...newAmounts[idx],
-        selected: !newAmounts[idx].selected,
+        isSelected: !newAmounts[idx].isSelected
       };
-    }
-    setOrderAmounts(newAmounts);
-  };
-
-  // Handle Global Discount % Change
-  const handleDiscountChange = (val) => {
-    const percent = parseFloat(val);
-    setDiscountPercent(val);
-
-    if (isNaN(percent)) return;
-
-    const sub = parseFloat(subTotal);
-    const discountAmount = (sub * percent) / 100;
-    const newTotal = Math.max(0, sub - discountAmount);
-    
-    setGrandTotal(newTotal.toFixed(0));
-    distributeTotal(newTotal);
-  };
-
-  // Handle Global Total Amount Change
-  const handleTotalChange = (val) => {
-    setGrandTotal(val);
-    const newTotal = parseFloat(val);
-    const sub = parseFloat(subTotal);
-
-    if (!isNaN(newTotal) && sub > 0) {
-      const impliedDiscount = ((sub - newTotal) / sub) * 100;
-      setDiscountPercent(Math.max(0, impliedDiscount).toFixed(1));
-      distributeTotal(newTotal);
-    } else if (sub === 0) {
-        setDiscountPercent('0');
-    }
-  };
-
-  // Distribute the Grand Total proportionally to selected items
-  const distributeTotal = (totalToDistribute) => {
-    const sub = parseFloat(subTotal);
-    if (sub <= 0) return;
-
-    const ratio = totalToDistribute / sub;
-    
-    const newAmounts = orderAmounts.map(o => {
-      if (o.selected) {
-        const newPaid = Math.floor(o.originalCost * ratio);
-        const newUnpaid = o.originalCost - newPaid;
-        return {
-          ...o,
-          paid: newPaid.toString(),
-          unpaid: newUnpaid.toString()
-        };
-      }
-      return o;
+      return newAmounts;
     });
-    
+  };
+
+  const handlePaidChange = (idx, textValue) => {
+    const newAmounts = [...orderAmounts];
+    const current = newAmounts[idx];
+
+    const cost = current.originalCost;
+    let paidNum = Number(textValue);
+    if (isNaN(paidNum) || paidNum < 0) paidNum = 0;
+
+    const unpaidNum = Math.max(cost - paidNum, 0);
+
+    newAmounts[idx] = {
+      ...current,
+      paid: paidNum.toString(),
+      unpaid: unpaidNum.toString(),
+    };
     setOrderAmounts(newAmounts);
-    // Recalculate unpaid total for display
-    const totalUnpaid = newAmounts.reduce((acc, curr) => acc + (curr.selected ? parseFloat(curr.unpaid) : 0), 0);
-    setUnPaidTotal(totalUnpaid.toString());
   };
 
-  const showCustomAlert = (title, message, type = 'success', onConfirm = null) => {
-    setAlertConfig({ title, message, type, onConfirm });
-    setAlertVisible(true);
+  const handleUnpaidChange = (idx, textValue) => {
+    const newAmounts = [...orderAmounts];
+    const current = newAmounts[idx];
+    const cost = current.originalCost;
+
+    let unpaidNum = Number(textValue);
+    if (isNaN(unpaidNum) || unpaidNum < 0) unpaidNum = 0;
+
+    const paidNum = Math.max(cost - unpaidNum, 0);
+    newAmounts[idx] = {
+      ...current,
+      unpaid: unpaidNum.toString(),
+      paid: paidNum.toString(),
+    };
+    setOrderAmounts(newAmounts);
   };
 
-  const handleDone = async () => {
-   try {
+  const handlePreviewInvoice = () => {
+    if (orderAmounts.length === 0) {
+      Alert.alert('Error', 'No orders to complete.');
+      return;
+    }
+    // Check if at least one order is selected
+    const hasSelection = orderAmounts.some(o => o.isSelected);
+    if (!hasSelection) {
+      Alert.alert('Error', 'Please select at least one order to complete.');
+      return;
+    }
+
+    setModalVisible(false);
+    setTimeout(() => setRecipModel(true), 300);
+  };
+
+  const handleShareWhatsApp = async () => {
+    try {
+      setSharing(true);
+      const uri = await captureRef(viewShotRef, {
+        format: 'jpg',
+        quality: 0.9,
+        result: 'tmpfile'
+      });
+
+      const shareOptions = {
+        title: 'Invoice',
+        message: `Hello ${selectedOrder?.name}, here is your invoice from PrimeTailor App.`,
+        url: uri,
+        social: Share.Social.WHATSAPP,
+        whatsAppNumber: selectedOrder?.phone // Auto-fill number if possible
+      };
+
+      // Fallback to generic share if WhatsApp specific fails or isn't desired
+      try {
+        await Share.shareSingle(shareOptions);
+      } catch (err) {
+        // If specific share fails, try generic
+        await Share.open({ url: uri, message: shareOptions.message });
+      }
+
+    } catch (error) {
+      console.error('Sharing Error:', error);
+      Alert.alert('Error', 'Could not generate or share image.');
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleFinishOrder = async () => {
+    try {
+      setSharing(true);
       const session = await getUserSession();
       const uniquePhone = session?.phone;
       if (!uniquePhone || !selectedOrder) return;
+
+      const selectedCount = orderAmounts.filter(o => o.isSelected).length;
+      if (selectedCount === 0) {
+        Alert.alert('Error', 'No orders selected.');
+        setSharing(false);
+        return;
+      }
 
       const db = getFirestore();
       const orderDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedOrder.id);
       const docSnap = await getDoc(orderDocRef);
 
       if (!docSnap.exists()) {
-        showCustomAlert('Error', 'Order not found', 'error');
+        Alert.alert('Error', 'Order not found');
         return;
       }
 
@@ -365,7 +381,8 @@ const CompleteOrder = ({ navigation }) => {
 
       const updatedOrders = allOrders.map(order => {
         const matchIndex = selectedOrder.orders.findIndex(o => o.id === order.id);
-        if (matchIndex !== -1 && orderAmounts[matchIndex]?.selected) {
+        // Process only if matched AND selected
+        if (matchIndex !== -1 && orderAmounts[matchIndex].isSelected) {
           const enteredPaid = Number(orderAmounts[matchIndex]?.paid || 0);
           const enteredUnpaid = Number(orderAmounts[matchIndex]?.unpaid || 0);
 
@@ -374,15 +391,14 @@ const CompleteOrder = ({ navigation }) => {
             Status: 'Finished',
             AmountStatus: { Paid: enteredPaid, Unpaid: enteredUnpaid },
             completeAt: formatDateTime(),
+            // Distribute discount across selected items
+            discountApplied: discount ? (parseFloat(discount) / selectedCount).toFixed(2) : 0
           };
         }
         return order;
       });
 
       await updateDoc(orderDocRef, { orders: updatedOrders });
-
-      setModalVisible(false);
-      showCustomAlert("Success", "Payment processed successfully!", 'success', () => fetchCompleteOrders(true));
 
       SendPushNotification(
         selectedOrder.phone,
@@ -391,38 +407,20 @@ const CompleteOrder = ({ navigation }) => {
         { type: "message", senderName: "Tailor", senderPhone: uniquePhone }
       );
 
+      setRecipModel(false);
+      Alert.alert("Success", "Order completed successfully!", [
+        { text: "OK", onPress: () => fetchCompleteOrders(true) }
+      ]);
+
     } catch (error) {
       console.error('Update Error:', error);
-      showCustomAlert('Error', 'Failed to update order status.', 'error');
-    }
-  };
-
-  // --- SHARE INVOICE LOGIC ---
-  const shareInvoice = async () => {
-    try {
-      const uri = await captureRef(viewShotRef, {
-        format: 'jpg',
-        quality: 0.9,
-      });
-
-      const shareOptions = {
-        title: 'Invoice',
-        message: `Hello ${selectedOrder?.name}, here is your invoice for the recent order.`,
-        url: uri,
-        social: Share.Social.WHATSAPP,
-        whatsAppNumber: selectedOrder?.phone, // Try to target directly if supported
-        failOnCancel: false,
-      };
-
-      await Share.open(shareOptions);
-    } catch (error) {
-      console.log('Error sharing invoice:', error);
-      Alert.alert('Error', 'Could not share invoice. Please try again.');
+      Alert.alert('Error', 'Failed to update order status.');
+    } finally {
+      setSharing(false);
     }
   };
 
   // --- RENDER HELPERS ---
-
   const renderItem = useCallback(({ item }) => {
     const isUrgent = item.orders.some(o => o.orderType?.toLowerCase() === 'urgent');
 
@@ -442,7 +440,7 @@ const CompleteOrder = ({ navigation }) => {
               <Text style={[styles.nameText, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
               {isUrgent && <View style={styles.urgentBadge}><Text style={styles.urgentText}>URGENT</Text></View>}
             </View>
-            <Text style={[styles.subText, { color: colors.subText }]}>{normalizePhone(item.phone)}</Text>
+            <Text style={[styles.subText, { color: colors.subText }]}>{item.phone}</Text>
             <Text style={[styles.subText, { color: colors.primary }]}>
               {item.orders.length} Completed Order{item.orders.length > 1 ? 's' : ''}
             </Text>
@@ -456,37 +454,80 @@ const CompleteOrder = ({ navigation }) => {
   const renderOrderInModal = (order, idx) => {
     const label = order.orderTypeBottom || 'N/A';
     const isUrgent = order.orderType?.toLowerCase() === 'urgent';
-    const isSelected = orderAmounts[idx]?.selected ?? false;
-    const cost = orderAmounts[idx]?.originalCost ?? 0;
+
+    const isExpanded = expandedOrders[idx] ?? false;
+    const paid = orderAmounts[idx]?.paid ?? '0';
+    const unpaid = orderAmounts[idx]?.unpaid ?? '0';
+    const isSelected = orderAmounts[idx]?.isSelected ?? false;
 
     return (
-      <TouchableOpacity
+      <View
         key={idx}
-        onPress={() => handleSelectToggle(idx)}
-        activeOpacity={0.9}
-        style={[
-          styles.modalOrderCard,
-          {
-            backgroundColor: isSelected ? colors.highlight : colors.inputBg,
-            borderColor: isSelected ? colors.primary : colors.border,
-          }
-        ]}
+        style={[styles.modalOrderCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
       >
+        {/* Header Row - Always Visible */}
         <View style={styles.modalOrderHeader}>
-          <Text style={[styles.modalOrderTitle, { color: colors.text }]}>Order {idx + 1} - {label}</Text>
-          <View style={{flexDirection:'row', alignItems:'center'}}>
-             {isUrgent && <Text style={[styles.modalOrderBadge, { color: colors.urgent, marginRight: 8 }]}>URGENT</Text>}
-             <View style={[styles.checkbox, { 
-                 borderColor: isSelected ? colors.primary : colors.subText,
-                 backgroundColor: isSelected ? colors.primary : 'transparent',
-                 width: 20, height: 20
-             }]}>
-                {isSelected && <Text style={{ color: '#FFF', fontSize: 12 }}>✓</Text>}
-             </View>
-          </View>
+          {/* Checkbox for Selection */}
+          <TouchableOpacity
+            style={{ paddingRight: 12 }}
+            onPress={() => toggleSelection(idx)}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.checkbox, { borderColor: isSelected ? colors.primary : colors.subText, backgroundColor: isSelected ? colors.primary : 'transparent' }]}>
+              {isSelected && <Text style={{ color: '#FFF', fontSize: 12, fontWeight: 'bold' }}>✓</Text>}
+            </View>
+          </TouchableOpacity>
+
+          {/* Expandable Content Trigger */}
+          <TouchableOpacity
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+            onPress={() => toggleExpand(idx)}
+            activeOpacity={0.8}
+          >
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={[styles.modalOrderTitle, { color: colors.text }]}>Order {idx + 1} - {label}</Text>
+                <Text style={[styles.modalOrderBadge, { color: isUrgent ? colors.urgent : colors.success }]}>
+                  {isUrgent ? 'URGENT' : 'NORMAL'}
+                </Text>
+              </View>
+              <Text style={{ fontSize: 12, color: colors.subText }}>
+                Paid: {paid} | Unpaid: {unpaid}
+              </Text>
+            </View>
+
+            <Text style={{ fontSize: 18, color: colors.subText, transform: [{ rotate: isExpanded ? '90deg' : '0deg' }], marginLeft: 8 }}>›</Text>
+          </TouchableOpacity>
         </View>
-        <Text style={{color: colors.subText, fontSize: 13}}>Base Cost: Rs. {cost}</Text>
-      </TouchableOpacity>
+
+        {/* Expandable Inputs */}
+        {isExpanded && (
+          <View style={styles.expandedContent}>
+            <View style={styles.divider} />
+            <View style={styles.inputRow}>
+              <Text style={[styles.inputLabel, { color: colors.text }]}>Paid:</Text>
+              <TextInput
+                style={[styles.inputField, { backgroundColor: isDark ? '#404040' : '#FFF', color: colors.text }]}
+                keyboardType="numeric"
+                value={paid}
+                onChangeText={val => handlePaidChange(idx, val)}
+                selectTextOnFocus
+              />
+            </View>
+
+            <View style={styles.inputRow}>
+              <Text style={[styles.inputLabel, { color: colors.text }]}>Unpaid:</Text>
+              <TextInput
+                style={[styles.inputField, { backgroundColor: isDark ? '#404040' : '#FFF', color: colors.text }]}
+                keyboardType="numeric"
+                value={unpaid}
+                onChangeText={val => handleUnpaidChange(idx, val)}
+                selectTextOnFocus
+              />
+            </View>
+          </View>
+        )}
+      </View>
     );
   };
 
@@ -542,220 +583,174 @@ const CompleteOrder = ({ navigation }) => {
         animationType="slide"
         onRequestClose={() => setModalVisible(false)}
       >
-        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.modalOverlay}>
-          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setModalVisible(false)} activeOpacity={1} />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.bottomSheetOverlay}
+        >
+          <TouchableOpacity
+            style={styles.bottomSheetBackdrop}
+            onPress={() => setModalVisible(false)}
+            activeOpacity={1}
+          />
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
             <View style={styles.dragIndicator} />
-            
-            {/* Header */}
-            <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>
+
+            <View style={styles.modalHeaderRow}>
+              <Text style={[styles.modalTitleText, { color: colors.text }]}>
                 {selectedOrder?.name}'s Payment
               </Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
+              <TouchableOpacity onPress={() => setModalVisible(false)} style={styles.closeBtn}>
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Body */}
-            <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false}>
               {selectedOrder?.orders?.map((order, idx) => renderOrderInModal(order, idx))}
 
-              {/* Dynamic Pricing Section */}
-              <View style={[styles.pricingContainer, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
-                <Text style={[styles.sectionHeader, { color: colors.text }]}>Payment Details</Text>
-                
-                <View style={styles.priceRow}>
-                  <Text style={[styles.priceLabel, { color: colors.subText }]}>Subtotal</Text>
-                  <Text style={[styles.priceValue, { color: colors.text }]}>Rs. {subTotal}</Text>
+              {/* Totals & Discount */}
+              <View style={[styles.totalsContainer, { borderTopColor: colors.divider }]}>
+                <View style={styles.totalRow}>
+                  <Text style={[styles.totalLabel, { color: colors.text }]}>Subtotal:</Text>
+                  <Text style={[styles.totalValue, { color: colors.text }]}>Rs. {totals.subtotal}</Text>
                 </View>
 
-                <View style={styles.inputRowContainer}>
-                   <View style={{flex: 1, marginRight: 10}}>
-                      <Text style={[styles.inputLabelSmall, { color: colors.subText }]}>Discount %</Text>
-                      <TextInput
-                        style={[styles.smallInput, { color: colors.text, backgroundColor: colors.card, borderColor: colors.border }]}
-                        keyboardType="numeric"
-                        value={discountPercent}
-                        onChangeText={handleDiscountChange}
-                        placeholder="0"
-                        placeholderTextColor={colors.placeholder}
-                      />
-                   </View>
-                   <View style={{flex: 1}}>
-                      <Text style={[styles.inputLabelSmall, { color: colors.subText }]}>Total Amount</Text>
-                      <TextInput
-                        style={[styles.smallInput, { color: colors.success, fontWeight: 'bold', backgroundColor: colors.card, borderColor: colors.success }]}
-                        keyboardType="numeric"
-                        value={grandTotal}
-                        onChangeText={handleTotalChange}
-                        placeholder="0"
-                        placeholderTextColor={colors.placeholder}
-                      />
-                   </View>
+                <View style={styles.totalRow}>
+                  <Text style={[styles.totalLabel, { color: colors.text, alignSelf: 'center' }]}>Discount:</Text>
+                  <TextInput
+                    style={[styles.discountInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.inputBg }]}
+                    placeholder="0"
+                    placeholderTextColor={colors.placeholder}
+                    keyboardType="numeric"
+                    value={discount}
+                    onChangeText={setDiscount}
+                  />
                 </View>
 
-                <View style={[styles.priceRow, { marginTop: 10 }]}>
-                  <Text style={[styles.priceLabel, { color: colors.subText }]}>Remaining Unpaid</Text>
-                  <Text style={[styles.priceValue, { color: colors.danger }]}>Rs. {unPaidTotal}</Text>
+                <View style={[styles.divider, { marginVertical: 8 }]} />
+
+                <View style={styles.totalRow}>
+                  <Text style={[styles.totalLabel, { color: colors.text }]}>Net Total:</Text>
+                  <Text style={[styles.totalValue, { color: colors.primary }]}>Rs. {totals.netTotal}</Text>
+                </View>
+                <View style={styles.totalRow}>
+                  <Text style={[styles.totalLabel, { color: colors.text }]}>Paid Amount:</Text>
+                  <Text style={[styles.totalValue, { color: colors.success }]}>Rs. {totals.paid}</Text>
+                </View>
+                <View style={styles.totalRow}>
+                  <Text style={[styles.totalLabel, { color: colors.text }]}>Balance Due:</Text>
+                  <Text style={[styles.totalValue, { color: totals.balance > 0 ? colors.danger : colors.success }]}>
+                    Rs. {totals.balance}
+                  </Text>
                 </View>
               </View>
 
-              {/* Action Buttons */}
-              <View style={styles.actionButtonsContainer}>
-                <TouchableOpacity 
-                    style={[styles.secondaryBtn, { borderColor: colors.primary }]} 
-                    onPress={() => setRecipModel(true)}
-                >
-                    <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>Preview Receipt</Text>
-                </TouchableOpacity>
+              {/* Action Button */}
+              <TouchableOpacity
+                style={[styles.primaryButton, { backgroundColor: colors.primary }]}
+                onPress={handlePreviewInvoice}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.primaryButtonText}>Preview Invoice</Text>
+              </TouchableOpacity>
 
-                <TouchableOpacity 
-                    style={[styles.doneBtn, { backgroundColor: colors.success, flex: 1, marginLeft: 10 }]} 
-                    onPress={handleDone}
-                >
-                    <Text style={styles.doneBtnText}>Complete Order</Text>
-                </TouchableOpacity>
-              </View>
-
+              <View style={{ height: 20 }} />
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* --- RECEIPT MODAL --- */}
+      {/* --- INVOICE PREVIEW MODAL --- */}
       <Modal
         visible={recipModel}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => setRecipModel(false)}
       >
-        <View style={styles.modalOverlay}>
-          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setRecipModel(false)} activeOpacity={1} />
-          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '85%' }]}>
-            <View style={styles.dragIndicator} />
-            <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Digital Receipt</Text>
-              <TouchableOpacity onPress={() => setRecipModel(false)}>
-                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
-              </TouchableOpacity>
-            </View>
-            
-            <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
-                {/* INVOICE VIEW TO CAPTURE */}
-                <ViewShot ref={viewShotRef} options={{ format: 'jpg', quality: 0.9 }} style={{ backgroundColor: '#fff' }}>
-                    <View style={styles.invoiceContainer}>
-                        {/* Header */}
-                        <View style={styles.invoiceHeader}>
-                            <View>
-                                <Text style={styles.invoiceTitle}>INVOICE</Text>
-                                <Text style={styles.invoiceId}>#{invoiceId}</Text>
-                            </View>
-                            <View style={{alignItems: 'flex-end'}}>
-                                <Text style={styles.invoiceDate}>{formatDateTime().split(' ')[0]}</Text>
-                                <Text style={styles.invoiceTime}>{formatDateTime().split(' ')[1]}</Text>
-                            </View>
-                        </View>
+        <View style={[styles.centeredOverlay, { backgroundColor: colors.overlay }]}>
+          <View style={[styles.invoiceContainer, { backgroundColor: '#FFF' }]}>
+            <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+              <ViewShot ref={viewShotRef} options={{ format: 'jpg', quality: 0.9 }} style={{ backgroundColor: '#FFF', padding: 20 }}>
+                {/* Invoice Header */}
+                <View style={{ alignItems: 'center', marginBottom: 20 }}>
+                  <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#000' }}>PRIME TAILOR APP</Text>
+                  <Text style={{ fontSize: 12, color: '#666' }}>Professional Stitching Services</Text>
+                  <Text style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{formatDateTime()}</Text>
+                </View>
 
-                        {/* Customer Info */}
-                        <View style={styles.customerSection}>
-                            <Text style={styles.customerLabel}>Bill To:</Text>
-                            <Text style={styles.customerName}>{selectedOrder?.name}</Text>
-                            <Text style={styles.customerDetail}>{normalizePhone(selectedOrder?.phone)}</Text>
-                            <Text style={styles.customerDetail}>{selectedOrder?.address || "Address not provided"}</Text>
-                        </View>
+                {/* Customer Info */}
+                <View style={{ marginBottom: 20, borderBottomWidth: 1, borderBottomColor: '#EEE', paddingBottom: 10 }}>
+                  <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#000' }}>Customer: {selectedOrder?.name}</Text>
+                  <Text style={{ fontSize: 14, color: '#444' }}>Phone: {selectedOrder?.phone}</Text>
+                </View>
 
-                        {/* Items Table */}
-                        <View style={styles.tableHeader}>
-                            <Text style={[styles.tableHeadText, { flex: 2 }]}>Item Description</Text>
-                            <Text style={[styles.tableHeadText, { flex: 1, textAlign: 'right' }]}>Cost</Text>
-                        </View>
-                        {selectedOrder?.orders?.map((order, idx) => {
-                            if (!orderAmounts[idx]?.selected) return null;
-                            return (
-                                <View key={idx} style={styles.tableRow}>
-                                    <Text style={[styles.tableCell, { flex: 2 }]}>
-                                        {order.orderTypeBottom || 'Custom Order'} 
-                                        {order.orderType === 'urgent' ? ' (Urgent)' : ''}
-                                    </Text>
-                                    <Text style={[styles.tableCell, { flex: 1, textAlign: 'right' }]}>
-                                        {orderAmounts[idx]?.originalCost}
-                                    </Text>
-                                </View>
-                            );
-                        })}
+                {/* Items Table */}
+                <View style={{ marginBottom: 20 }}>
+                  <View style={{ flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#000', paddingBottom: 5, marginBottom: 5 }}>
+                    <Text style={{ flex: 1, fontWeight: 'bold', color: '#000' }}>Description</Text>
+                    <Text style={{ width: 80, textAlign: 'right', fontWeight: 'bold', color: '#000' }}>Amount</Text>
+                  </View>
+                  {orderAmounts.map((item, idx) => {
+                    if (!item.isSelected) return null; // Only show selected items
+                    const label = selectedOrder?.orders[idx]?.orderTypeBottom || 'Order';
+                    const totalItem = Number(item.paid) + Number(item.unpaid);
+                    return (
+                      <View key={idx} style={{ flexDirection: 'row', marginBottom: 6 }}>
+                        <Text style={{ flex: 1, color: '#333' }}>{label}</Text>
+                        <Text style={{ width: 80, textAlign: 'right', color: '#333' }}>{totalItem}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
 
-                        {/* Totals */}
-                        <View style={styles.invoiceFooter}>
-                            <View style={styles.invoiceRow}>
-                                <Text style={styles.invoiceLabel}>Subtotal:</Text>
-                                <Text style={styles.invoiceValue}>Rs. {subTotal}</Text>
-                            </View>
-                            <View style={styles.invoiceRow}>
-                                <Text style={styles.invoiceLabel}>Discount ({discountPercent}%):</Text>
-                                <Text style={styles.invoiceValue}>- Rs. {(parseFloat(subTotal) - parseFloat(grandTotal)).toFixed(0)}</Text>
-                            </View>
-                            <View style={[styles.invoiceRow, styles.grandTotalRow]}>
-                                <Text style={styles.grandTotalLabel}>Total Paid:</Text>
-                                <Text style={styles.grandTotalValue}>Rs. {grandTotal}</Text>
-                            </View>
-                            {parseFloat(unPaidTotal) > 0 && (
-                                <View style={styles.invoiceRow}>
-                                    <Text style={[styles.invoiceLabel, {color: '#FF3B30'}]}>Balance Due:</Text>
-                                    <Text style={[styles.invoiceValue, {color: '#FF3B30'}]}>Rs. {unPaidTotal}</Text>
-                                </View>
-                            )}
-                        </View>
+                {/* Totals */}
+                <View style={{ alignItems: 'flex-end', marginTop: 10, borderTopWidth: 1, borderTopColor: '#EEE', paddingTop: 10 }}>
+                  <Text style={{ color: '#000' }}>Subtotal:  {totals.subtotal}</Text>
+                  {Number(discount) > 0 && <Text style={{ color: '#FF3B30' }}>Discount: -{discount}</Text>}
+                  <Text style={{ fontWeight: 'bold', fontSize: 16, marginTop: 5, color: '#000' }}>Total:  {totals.netTotal}</Text>
+                  <Text style={{ color: '#34C759', marginTop: 5 }}>Paid:  {totals.paid}</Text>
+                  <Text style={{ color: totals.balance > 0 ? '#FF3B30' : '#34C759' }}>Balance:  {totals.balance}</Text>
+                </View>
 
-                        <View style={styles.thankYou}>
-                            <Text style={styles.thankYouText}>Thank you for your business!</Text>
-                        </View>
-                    </View>
-                </ViewShot>
-
-                <TouchableOpacity 
-                    onPress={shareInvoice} 
-                    style={[styles.shareBtn, { backgroundColor: '#25D366', marginTop: 20 }]}
-                >
-                    <Text style={styles.shareBtnText}>Share Invoice Snippet (WhatsApp)</Text>
-                </TouchableOpacity>
+                {/* Footer */}
+                <View style={{ marginTop: 30, alignItems: 'center' }}>
+                  <Text style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>Thank you for your business!</Text>
+                </View>
+              </ViewShot>
             </ScrollView>
-          </View>
-        </View>
-      </Modal>
 
-      {/* --- CUSTOM ALERT MODAL --- */}
-      <Modal visible={alertVisible} transparent animationType="fade" onRequestClose={() => setAlertVisible(false)}>
-        <View style={[styles.modalOverlay, { backgroundColor: 'rgba(0,0,0,0.5)' }]}>
-          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
-            <View style={[styles.iconCircle, { backgroundColor: alertConfig.type === 'success' ? colors.success + '20' : colors.danger + '20' }]}>
-              <Text style={{ fontSize: 32 }}>{alertConfig.type === 'success' ? '✓' : '⚠️'}</Text>
-            </View>
-            <Text style={[styles.alertTitle, { color: colors.text }]}>{alertConfig.title}</Text>
-            <Text style={[styles.alertMessage, { color: colors.subText }]}>
-              {alertConfig.message}
-            </Text>
-
-            <View style={styles.alertActionRow}>
+            {/* Invoice Actions */}
+            <View style={styles.invoiceActions}>
               <TouchableOpacity
-                style={[styles.alertButton, { backgroundColor: alertConfig.type === 'success' ? colors.success : colors.danger, flex: 1 }]}
-                onPress={() => {
-                  setAlertVisible(false);
-                  if (alertConfig.onConfirm) alertConfig.onConfirm();
-                }}
+                style={[styles.actionBtn, { backgroundColor: '#25D366' }]}
+                onPress={handleShareWhatsApp}
+                disabled={sharing}
               >
-                <Text style={[styles.alertButtonText, { color: '#FFF' }]}>OK</Text>
+                {sharing ? <ActivityIndicator color="#FFF" /> : <Text style={styles.actionBtnText}>Share WhatsApp</Text>}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.actionBtn, { backgroundColor: colors.primary }]}
+                onPress={handleFinishOrder}
+                disabled={sharing}
+              >
+                <Text style={styles.actionBtnText}>Complete Order</Text>
               </TouchableOpacity>
             </View>
+
+            <TouchableOpacity
+              style={{ position: 'absolute', top: 10, right: 10, padding: 5 }}
+              onPress={() => setRecipModel(false)}
+            >
+              <Text style={{ fontSize: 20, color: '#000' }}>✕</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
-
     </SafeAreaView>
   );
 };
 
-const styles = StyleSheet.create({ /* ...Existing Styles... */
+const styles = StyleSheet.create({
   container: { flex: 1 },
   loaderContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
 
@@ -780,148 +775,57 @@ const styles = StyleSheet.create({ /* ...Existing Styles... */
   subText: { fontSize: 13, marginTop: 1 },
   chevron: { fontSize: 22, opacity: 0.5, marginRight: 4 },
 
-  // Modal Structure
-  modalOverlay: { 
-    flex: 1, 
-    justifyContent: 'flex-end', 
-    backgroundColor: 'rgba(0,0,0,0.5)' 
-  },
-  modalBackdrop: { 
-    flex: 1 
-  },
+  // Bottom Sheet Modal
+  bottomSheetOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
+  bottomSheetBackdrop: { flex: 1 },
   bottomSheetContent: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
     paddingBottom: 40,
-    minHeight: '40%',
-    maxHeight: '95%',
+    maxHeight: '85%',
     shadowColor: "#000",
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.1,
     shadowRadius: 12,
     elevation: 10,
   },
-  dragIndicator: { 
-    width: 40, 
-    height: 4, 
-    backgroundColor: '#E5E7EB', 
-    borderRadius: 2, 
-    alignSelf: 'center', 
-    marginBottom: 20 
-  },
-  sheetHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    marginBottom: 20 
-  },
-  sheetTitle: { 
-    fontSize: 20, 
-    fontWeight: '700' 
-  },
+  dragIndicator: { width: 40, height: 4, backgroundColor: '#E5E7EB', borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
+  modalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  modalTitleText: { fontSize: 20, fontWeight: '700' },
+  closeBtn: { padding: 4 },
 
   // Modal Order Item
-  modalOrderCard: { borderRadius: 8, padding: 12, marginBottom: 12, borderWidth: 1 },
-  modalOrderHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4, alignItems: 'center' },
+  modalOrderCard: { borderRadius: 8, marginBottom: 12, borderWidth: 1, overflow: 'hidden' },
+  modalOrderHeader: { flexDirection: 'row', alignItems: 'center', padding: 12 },
+  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   modalOrderTitle: { fontWeight: '700', fontSize: 14 },
   modalOrderBadge: { fontSize: 10, fontWeight: 'bold' },
-  checkbox: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  expandedContent: { padding: 12, paddingTop: 0 },
+  divider: { height: 1, backgroundColor: '#EEE', marginVertical: 8 },
 
-  // Dynamic Pricing Styles
-  pricingContainer: { padding: 16, borderRadius: 12, borderWidth: 1, marginTop: 10, marginBottom: 20 },
-  sectionHeader: { fontSize: 16, fontWeight: '700', marginBottom: 12 },
-  priceRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
-  priceLabel: { fontSize: 14 },
-  priceValue: { fontSize: 14, fontWeight: '600' },
-  inputRowContainer: { flexDirection: 'row', marginVertical: 10 },
-  inputLabelSmall: { fontSize: 12, marginBottom: 4 },
-  smallInput: { borderRadius: 8, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontWeight: '600' },
+  // Inputs inside Modal
+  inputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  inputLabel: { width: 50, fontSize: 14, fontWeight: '600' },
+  inputField: { flex: 1, borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10, fontSize: 14 },
 
-  // Action Buttons
-  actionButtonsContainer: { flexDirection: 'row', alignItems: 'center' },
-  secondaryBtn: { paddingVertical: 14, paddingHorizontal: 20, borderRadius: 10, borderWidth: 1, alignItems: 'center' },
-  secondaryBtnText: { fontWeight: '600', fontSize: 14 },
-  doneBtn: { paddingVertical: 14, borderRadius: 10, alignItems: 'center' },
-  doneBtnText: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
+  // Totals
+  totalsContainer: { marginTop: 10, paddingTop: 10, borderTopWidth: 1 },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8, alignItems: 'center' },
+  totalLabel: { fontSize: 14, fontWeight: '600' },
+  totalValue: { fontSize: 16, fontWeight: 'bold' },
+  discountInput: { width: 100, borderWidth: 1, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 8, textAlign: 'right', fontSize: 14 },
 
-  // Invoice Styles
-  invoiceContainer: { padding: 20, backgroundColor: '#fff', borderRadius: 0 },
-  invoiceHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 20, borderBottomWidth: 1, borderBottomColor: '#eee', paddingBottom: 15 },
-  invoiceTitle: { fontSize: 24, fontWeight: 'bold', color: '#000' },
-  invoiceId: { fontSize: 14, color: '#666', marginTop: 4 },
-  invoiceDate: { fontSize: 12, color: '#666' },
-  invoiceTime: { fontSize: 12, color: '#666' },
-  customerSection: { marginBottom: 20 },
-  customerLabel: { fontSize: 12, color: '#999', marginBottom: 4 },
-  customerName: { fontSize: 16, fontWeight: 'bold', color: '#000' },
-  customerDetail: { fontSize: 14, color: '#333' },
-  tableHeader: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: '#000', paddingBottom: 8, marginBottom: 8 },
-  tableHeadText: { fontSize: 12, fontWeight: 'bold', color: '#000', textTransform: 'uppercase' },
-  tableRow: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' },
-  tableCell: { fontSize: 14, color: '#333' },
-  invoiceFooter: { marginTop: 20, alignItems: 'flex-end' },
-  invoiceRow: { flexDirection: 'row', marginBottom: 6, width: '60%', justifyContent: 'space-between' },
-  invoiceLabel: { fontSize: 14, color: '#666' },
-  invoiceValue: { fontSize: 14, color: '#000', fontWeight: '500' },
-  grandTotalRow: { borderTopWidth: 1, borderTopColor: '#000', paddingTop: 8, marginTop: 4 },
-  grandTotalLabel: { fontSize: 16, fontWeight: 'bold', color: '#000' },
-  grandTotalValue: { fontSize: 16, fontWeight: 'bold', color: '#000' },
-  thankYou: { marginTop: 30, alignItems: 'center' },
-  thankYouText: { fontSize: 12, color: '#999', fontStyle: 'italic' },
-  shareBtn: { paddingVertical: 14, borderRadius: 10, alignItems: 'center', flexDirection: 'row', justifyContent: 'center' },
-  shareBtnText: { color: '#FFF', fontWeight: 'bold', fontSize: 16 },
+  // Action Button
+  primaryButton: { borderRadius: 10, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 4, marginTop: 20 },
+  primaryButtonText: { fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
 
-  // Alert Styles
-  alertContent: {
-    width: width * 0.85,
-    maxWidth: 340,
-    borderRadius: 20,
-    padding: 24,
-    alignItems: 'center',
-    elevation: 10,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
-    marginBottom: 'auto',
-    marginTop: 'auto',
-  },
-  iconCircle: { 
-    width: 60, 
-    height: 60, 
-    borderRadius: 30, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    marginBottom: 16 
-  },
-  alertTitle: { 
-    fontSize: 20, 
-    fontWeight: '700', 
-    marginBottom: 8, 
-    textAlign: 'center' 
-  },
-  alertMessage: { 
-    fontSize: 15, 
-    textAlign: 'center', 
-    marginBottom: 24, 
-    lineHeight: 22, 
-    opacity: 0.8 
-  },
-  alertActionRow: { 
-    flexDirection: 'row', 
-    width: '100%' 
-  },
-  alertButton: { 
-    paddingVertical: 12, 
-    borderRadius: 10, 
-    alignItems: 'center', 
-    justifyContent: 'center' 
-  },
-  alertButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600' 
-  },
+  // Invoice Modal
+  centeredOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
+  invoiceContainer: { width: '100%', maxHeight: '85%', borderRadius: 16, overflow: 'hidden', elevation: 10 },
+  invoiceActions: { flexDirection: 'row', padding: 16, borderTopWidth: 1, borderTopColor: '#EEE', backgroundColor: '#F9F9F9' },
+  actionBtn: { flex: 1, paddingVertical: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center', marginHorizontal: 5 },
+  actionBtnText: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
 });
 
 export default CompleteOrder;

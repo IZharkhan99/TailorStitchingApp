@@ -70,55 +70,55 @@ export default function CustomerProfile({ navigation }) {
    * 1. Attempt to retrieve document from local cache.
    * 2. If cache misses or fails, fall back to server fetch.
    */
- const fetchUserData = async () => {
-  setLoading(true);
+  const fetchUserData = async () => {
+    setLoading(true);
 
-  try {
-    const session = await getUserSession();
-    const uniquePhone = session?.phone;
-
-    if (!uniquePhone) {
-      console.log('No valid phone found in session');
-      return;
-    }
-
-    const db = getFirestore();
-    const userDocRef = doc(db, 'UsersData', uniquePhone);
-
-    let fetchedData = null;
-
-    // 1️⃣ Try Cache First
     try {
-      const cacheSnap = await getDocFromCache(userDocRef);
-      if (cacheSnap.exists()) {
-        fetchedData = cacheSnap.data();
-        console.log('Loaded user from cache',fetchedData);
-      }
-    } catch (cacheError) {
-      // Cache miss is normal on first load
-      console.log('Cache miss, will fetch from server');
-    }
+      const session = await getUserSession();
+      const uniquePhone = session?.phone;
 
-    // 2️⃣ Fallback to Server
-    if (!fetchedData) {
-      const serverSnap = await getDocFromServer(userDocRef);
-      if (serverSnap.exists()) {
-        fetchedData = serverSnap.data();
-        console.log('Loaded user from server');
-      } else {
-        console.log('User document does not exist');
+      if (!uniquePhone) {
+        console.log('No valid phone found in session');
+        return;
       }
-    }
 
-    if (fetchedData) {
-      setUserData(fetchedData);
+      const db = getFirestore();
+      const userDocRef = doc(db, 'UsersData', uniquePhone);
+
+      let fetchedData = null;
+
+      // 1️⃣ Try Cache First
+      try {
+        const cacheSnap = await getDocFromCache(userDocRef);
+        if (cacheSnap.exists()) {
+          fetchedData = cacheSnap.data();
+          console.log('Loaded user from cache', fetchedData);
+        }
+      } catch (cacheError) {
+        // Cache miss is normal on first load
+        console.log('Cache miss, will fetch from server');
+      }
+
+      // 2️⃣ Fallback to Server
+      if (!fetchedData) {
+        const serverSnap = await getDocFromServer(userDocRef);
+        if (serverSnap.exists()) {
+          fetchedData = serverSnap.data();
+          console.log('Loaded user from server');
+        } else {
+          console.log('User document does not exist');
+        }
+      }
+
+      if (fetchedData) {
+        setUserData(fetchedData);
+      }
+    } catch (error) {
+      console.error('Error fetching user data:', error);
+    } finally {
+      setLoading(false);
     }
-  } catch (error) {
-    console.error('Error fetching user data:', error);
-  } finally {
-    setLoading(false);
-  }
-};
+  };
 
 
   const confirmLogout = () => setShowLogoutModal(true);
@@ -254,7 +254,7 @@ export default function CustomerProfile({ navigation }) {
 
       {/* --- MODALS --- */}
 
-      {/* Logout Confirmation */}
+      {/* Logout Confirmation (Alert Style) */}
       <Modal
         visible={showLogoutModal}
         transparent
@@ -262,33 +262,38 @@ export default function CustomerProfile({ navigation }) {
         onRequestClose={() => setShowLogoutModal(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { width: 280, backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text, textAlign: 'center' }]}>Log Out</Text>
-            <Text style={{ textAlign: 'center', color: colors.subText, marginBottom: 20, marginTop: 5 }}>
+          <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
+              <Text style={{ fontSize: 32 }}>⚠️</Text>
+            </View>
+
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Log Out</Text>
+            <Text style={[styles.modalMessage, { color: colors.subText }]}>
               Are you sure you want to log out?
             </Text>
 
-            <TouchableOpacity
-              style={[styles.dangerButton, { backgroundColor: '#FFEEED' }]}
-              onPress={() => {
-                setShowLogoutModal(false);
-                handleLogout();
-              }}
-            >
-              <Text style={[styles.dangerButtonText, { color: colors.danger }]}>Log Out</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.secondaryButton, { marginTop: 10 }]}
-              onPress={() => setShowLogoutModal(false)}
-            >
-              <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Cancel</Text>
-            </TouchableOpacity>
+            <View style={styles.modalActionRow}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
+                onPress={() => setShowLogoutModal(false)}
+              >
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
+                onPress={async () => {
+                  setShowLogoutModal(false);
+                  await handleLogout();
+                }}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Log Out</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
 
-      {/* Info Modals (Terms & FAQs) Wrapper */}
+      {/* Info Modals (Terms & FAQs) - Bottom Sheet Style */}
       {[
         { visible: showTerms, setVisible: setShowTerms, title: 'Terms & Conditions', content: 'Terms' },
         { visible: showFAQs, setVisible: setShowFAQs, title: 'FAQs', content: 'Faq' },
@@ -300,15 +305,21 @@ export default function CustomerProfile({ navigation }) {
           animationType="slide"
           onRequestClose={() => m.setVisible(false)}
         >
-          <View style={styles.fullScreenModal}>
-            <View style={[styles.fullScreenModalContent, { backgroundColor: colors.modalBg }]}>
-              <View style={styles.modalHeaderRow}>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>{m.title}</Text>
-                <TouchableOpacity onPress={() => m.setVisible(false)} style={styles.roundCloseBtn}>
-                  <Text style={{ color: '#fff', fontWeight: 'bold' }}>✕</Text>
+          <View style={styles.modalOverlay}>
+            <TouchableOpacity style={styles.modalBackdrop} onPress={() => m.setVisible(false)} activeOpacity={1} />
+            <View style={[styles.formModalContent, { backgroundColor: colors.modalBg, height: '85%' }]}>
+              <View style={styles.dragIndicator} />
+
+              <View style={styles.formHeader}>
+                <Text style={[styles.formTitle, { color: colors.text }]}>
+                  {m.title}
+                </Text>
+                <TouchableOpacity onPress={() => m.setVisible(false)} style={styles.closeButton}>
+                  <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
                 </TouchableOpacity>
               </View>
-              <ScrollView contentContainerStyle={{ padding: 20 }}>
+
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
                 {m.content === 'Terms' ? <TermsText color={colors.text} /> : <FaqText color={colors.text} subColor={colors.subText} />}
               </ScrollView>
             </View>
@@ -404,36 +415,52 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   logoutText: { fontSize: 16, fontWeight: '700' },
-  // Modals
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center' },
-  modalContent: {
-    width: width * 0.9,
-    maxWidth: 400,
-    borderRadius: 20,
+
+  // --- MODAL STYLES (Matched to ReportProblem.js) ---
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
+  modalBackdrop: { flex: 1 },
+
+  // Form Modal (Bottom Sheet)
+  formModalContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
+    paddingBottom: 40,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
     elevation: 10,
   },
-  modalTitle: { fontSize: 20, fontWeight: '700' },
-  modalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  dangerButton: { borderRadius: 10, paddingVertical: 12, alignItems: 'center', width: '100%' },
-  dangerButtonText: { fontSize: 16, fontWeight: '600' },
-  secondaryButton: { paddingVertical: 12, alignItems: 'center' },
-  secondaryButtonText: { fontSize: 16 },
-  // Full Screen Modal
-  fullScreenModal: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  fullScreenModalContent: { height: '90%', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 20 },
-  roundCloseBtn: {
-    backgroundColor: '#ccc',
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+  dragIndicator: { width: 40, height: 4, backgroundColor: '#E5E7EB', borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
+  formHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  formTitle: { fontSize: 20, fontWeight: '700' },
+  closeButton: { padding: 4 },
+
+  // Alert Modal (Centered)
+  alertContent: {
+    width: width * 0.85,
+    maxWidth: 340,
+    borderRadius: 20,
+    padding: 24,
     alignItems: 'center',
-    justifyContent: 'center',
+    alignSelf: 'center',
+    marginBottom: 'auto',
+    marginTop: 'auto',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10,
   },
+  iconCircle: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  modalTitle: { fontSize: 20, fontWeight: '700', marginBottom: 8, textAlign: 'center' },
+  modalMessage: { fontSize: 15, textAlign: 'center', marginBottom: 24, lineHeight: 22, opacity: 0.8 },
+  modalActionRow: { flexDirection: 'row', width: '100%' },
+  modalButton: { paddingVertical: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  modalButtonText: { fontSize: 16, fontWeight: '600' },
+
+  // Content Text
   bodyText: { fontSize: 15, lineHeight: 24 },
   faqQuestion: { fontSize: 16, fontWeight: '700', marginTop: 15, marginBottom: 5 },
   faqAnswer: { fontSize: 15, lineHeight: 22, marginBottom: 10, opacity: 0.8 },

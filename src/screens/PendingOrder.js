@@ -253,7 +253,7 @@ const PendingOrder = ({ navigation, route }) => {
       } else {
         await updateDoc(customerDocRef, { orders: newOrders });
       }
-      
+
       setShowDeleteModal(false);
       setOrderToDelete(null);
     } catch (e) {
@@ -282,7 +282,7 @@ const PendingOrder = ({ navigation, route }) => {
     });
   };
 
-  const handleWhatsApp = () => {
+  const handleMessage = () => {
     navigation.navigate("ChatScreen", {
       receiverPhone: selectedCustomer.phone,
       receiverName: selectedCustomer.name,
@@ -387,15 +387,15 @@ const PendingOrder = ({ navigation, route }) => {
               <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
                 {/* Customer Info */}
                 <View style={[styles.customerSummary, { borderColor: colors.border }]}>
-                   <TouchableOpacity onPress={() => setShowImage(true)}>
-                  <Image source={selectedCustomer.image ? { uri: selectedCustomer.image } : icons.profile} style={styles.summaryAvatar} />
+                  <TouchableOpacity onPress={() => setShowImage(true)}>
+                    <Image source={selectedCustomer.image ? { uri: selectedCustomer.image } : icons.profile} style={styles.summaryAvatar} />
                   </TouchableOpacity>
                   <View style={styles.customerInfo}>
                     <Text style={[styles.summaryName, { color: colors.text }]}>{selectedCustomer.name}</Text>
                     <Text style={[styles.summarySub, { color: colors.subText }]}>{selectedCustomer.phone}</Text>
                     <Text style={[styles.summarySub, { color: colors.subText }]} numberOfLines={1}>{selectedCustomer.address}</Text>
                   </View>
-                  <TouchableOpacity onPress={handleWhatsApp} style={styles.waBtn}>
+                  <TouchableOpacity onPress={handleMessage} style={styles.waBtn}>
                     <AppIcons name={"chat2"} size={25} />
                   </TouchableOpacity>
                 </View>
@@ -540,17 +540,17 @@ const PendingOrder = ({ navigation, route }) => {
             </View>
 
             <View style={{ paddingBottom: 20 }}>
-                <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={() => handleCompleteOrder(actionOrder.id, 'Complete')}>
-                  <Text style={[styles.actionSheetText, { color: colors.success }]}>Mark as Completed</Text>
-                </TouchableOpacity>
+              <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={() => handleCompleteOrder(actionOrder.id, 'Complete')}>
+                <Text style={[styles.actionSheetText, { color: colors.success }]}>Mark as Completed</Text>
+              </TouchableOpacity>
 
-                <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={handleUpdateNavigation}>
-                  <Text style={[styles.actionSheetText, { color: colors.primary }]}>Edit Order</Text>
-                </TouchableOpacity>
+              <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={handleUpdateNavigation}>
+                <Text style={[styles.actionSheetText, { color: colors.primary }]}>Edit Order</Text>
+              </TouchableOpacity>
 
-                <TouchableOpacity style={[styles.actionSheetRow, { borderBottomWidth: 0 }]} onPress={promptDeleteOrder}>
-                  <Text style={[styles.actionSheetText, { color: colors.danger }]}>Delete Order</Text>
-                </TouchableOpacity>
+              <TouchableOpacity style={[styles.actionSheetRow, { borderBottomWidth: 0 }]} onPress={promptDeleteOrder}>
+                <Text style={[styles.actionSheetText, { color: colors.danger }]}>Delete Order</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
@@ -622,13 +622,13 @@ const styles = StyleSheet.create({
   chevron: { fontSize: 22, opacity: 0.5, marginRight: 4 },
 
   // --- NEW MODAL STYLES (Matched to Profile.js) ---
-  modalOverlay: { 
-    flex: 1, 
-    justifyContent: 'flex-end', 
-    backgroundColor: 'rgba(0,0,0,0.5)' 
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)'
   },
-  modalBackdrop: { 
-    flex: 1 
+  modalBackdrop: {
+    flex: 1
   },
   // Bottom Sheet Style
   bottomSheetContent: {
@@ -644,23 +644,23 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 10,
   },
-  dragIndicator: { 
-    width: 40, 
-    height: 4, 
-    backgroundColor: '#E5E7EB', 
-    borderRadius: 2, 
-    alignSelf: 'center', 
-    marginBottom: 20 
+  dragIndicator: {
+    width: 40,
+    height: 4,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 20
   },
-  sheetHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    marginBottom: 20 
+  sheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20
   },
-  sheetTitle: { 
-    fontSize: 20, 
-    fontWeight: '700' 
+  sheetTitle: {
+    fontSize: 20,
+    fontWeight: '700'
   },
   // Alert Style
   alertContent: {
@@ -678,40 +678,40 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 10,
   },
-  iconCircle: { 
-    width: 60, 
-    height: 60, 
-    borderRadius: 30, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    marginBottom: 16 
+  iconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16
   },
-  modalTitle: { 
-    fontSize: 20, 
-    fontWeight: '700', 
-    marginBottom: 8, 
-    textAlign: 'center' 
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 8,
+    textAlign: 'center'
   },
-  modalMessage: { 
-    fontSize: 15, 
-    textAlign: 'center', 
-    marginBottom: 24, 
-    lineHeight: 22, 
-    opacity: 0.8 
+  modalMessage: {
+    fontSize: 15,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 22,
+    opacity: 0.8
   },
-  modalActionRow: { 
-    flexDirection: 'row', 
-    width: '100%' 
+  modalActionRow: {
+    flexDirection: 'row',
+    width: '100%'
   },
-  modalButton: { 
-    paddingVertical: 12, 
-    borderRadius: 10, 
-    alignItems: 'center', 
-    justifyContent: 'center' 
+  modalButton: {
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
-  modalButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600' 
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: '600'
   },
   // Action Sheet Rows
   actionSheetRow: {

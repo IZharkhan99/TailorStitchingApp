@@ -228,18 +228,17 @@ export default function AdminDashboard() {
         setCurrentUserData(user);
         if (user.Role === 'Tailor') {
           const missing = [];
-          const permissionDate = parseCreatedAt(user.createdAt);
-          const now = new Date();
-          // Add 2 months to permission date
-          const expiryDate = new Date(permissionDate);
-          expiryDate.setMonth(expiryDate.getMonth() + 2);
 
-          if (now > expiryDate) {
+          const permissionDate = parseCreatedAt(user.ExpiredOn);
+          const now = new Date();
+          if (now > permissionDate) {
             console.log("🚨 Permission expired! Show alert");
             setPermissionModalVisible(true);
           } else {
             console.log("✅ Permission is still valid");
           }
+
+
           if (!user.garmentsFeature) missing.push("Garment Features");
           if (!user.measurementFeature) missing.push("Measurement Templates");
           if (!user.costList) missing.push("Cost List");
@@ -304,57 +303,57 @@ export default function AdminDashboard() {
         // 2. Filter for Period stats
         const periodOrders = orders.filter(o => o.orderAt && isDateInPeriod(o.orderAt, periodOption, customFrom, customTo));
 
-       periodOrders.forEach(o => {
-  const status = o.Status?.toLowerCase();
-  const isUrgent = o.orderType?.toLowerCase() === 'urgent';
-  const paid = Number(o.AmountStatus?.Paid || 0);
+        periodOrders.forEach(o => {
+          const status = o.Status?.toLowerCase();
+          const isUrgent = o.orderType?.toLowerCase() === 'urgent';
+          const paid = Number(o.AmountStatus?.Paid || 0);
 
-  // Define what we consider "Active" (not yet finished)
-  const isPending = status === 'pending';
-  const isInProcess = status === 'inprocess';
-  const isComplete = status === 'complete';
-  const isDelivered = status === 'finished';
+          // Define what we consider "Active" (not yet finished)
+          const isPending = status === 'pending';
+          const isInProcess = status === 'inprocess';
+          const isComplete = status === 'complete';
+          const isDelivered = status === 'finished';
 
-  if (['pending', 'complete', 'inprocess', 'finished'].includes(status)) {
-    stats.total++;
-    stats.paidAmount += paid;
+          if (['pending', 'complete', 'inprocess', 'finished'].includes(status)) {
+            stats.total++;
+            stats.paidAmount += paid;
 
-    // Handle Pending Logic
-    if (isPending) {
-      stats.pending++;
-      if (isUrgent) stats.urgentPending++;
-    } 
-    
-    // Handle Urgent Logic: Only count toward "Total Urgent" if NOT finished/complete
-    // This addresses your requirement that finished items shouldn't show in urgent counts
-    if (isUrgent && (isPending)) {
-      stats.totalUrgent++;
-    }
+            // Handle Pending Logic
+            if (isPending) {
+              stats.pending++;
+              if (isUrgent) stats.urgentPending++;
+            }
 
-    // Standard Status Tracking
-    if (isComplete) {
-      stats.complete++;
-      isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
-    } else if (isInProcess) {
-      stats.inprocess++;
-    } else if (isDelivered) {
-      stats.delivered++;
-    }
+            // Handle Urgent Logic: Only count toward "Total Urgent" if NOT finished/complete
+            // This addresses your requirement that finished items shouldn't show in urgent counts
+            if (isUrgent && (isPending)) {
+              stats.totalUrgent++;
+            }
 
-    // Filter for modal list (remains the same)
-    filteredList.push({
-      id: docSnap.id,
-      customer: data.name,
-      address: data.address,
-      phone: data.phone,
-      status,
-      urgent: isUrgent,
-      date: o.orderAt,
-      image: o.image || o.Image || data.Image || data.image || 'https://via.placeholder.com/100',
-      amountStatus: o.AmountStatus
-    });
-  }
-});
+            // Standard Status Tracking
+            if (isComplete) {
+              stats.complete++;
+              isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
+            } else if (isInProcess) {
+              stats.inprocess++;
+            } else if (isDelivered) {
+              stats.delivered++;
+            }
+
+            // Filter for modal list (remains the same)
+            filteredList.push({
+              id: docSnap.id,
+              customer: data.name,
+              address: data.address,
+              phone: data.phone,
+              status,
+              urgent: isUrgent,
+              date: o.orderAt,
+              image: o.image || o.Image || data.Image || data.image || 'https://via.placeholder.com/100',
+              amountStatus: o.AmountStatus
+            });
+          }
+        });
       });
 
       setModalData(filteredList);
@@ -891,15 +890,15 @@ const styles = StyleSheet.create({
   sectionHeader: { fontSize: 12, fontWeight: '700', marginBottom: 10, letterSpacing: 1, textTransform: 'uppercase' },
 
   // --- MODAL STYLES (Modeled after Profile.js) ---
-  modalOverlay: { 
-    flex: 1, 
-    justifyContent: 'flex-end', 
-    backgroundColor: 'rgba(0,0,0,0.5)' 
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)'
   },
-  modalBackdrop: { 
-    flex: 1 
+  modalBackdrop: {
+    flex: 1
   },
-  
+
   // Bottom Sheet Style
   bottomSheetContent: {
     borderTopLeftRadius: 24,
@@ -914,23 +913,23 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 10,
   },
-  dragIndicator: { 
-    width: 40, 
-    height: 4, 
-    backgroundColor: '#E5E7EB', 
-    borderRadius: 2, 
-    alignSelf: 'center', 
-    marginBottom: 20 
+  dragIndicator: {
+    width: 40,
+    height: 4,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 20
   },
-  sheetHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    marginBottom: 20 
+  sheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20
   },
-  sheetTitle: { 
-    fontSize: 20, 
-    fontWeight: '700' 
+  sheetTitle: {
+    fontSize: 20,
+    fontWeight: '700'
   },
 
   // Alert Style
@@ -949,36 +948,36 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 10,
   },
-  iconCircle: { 
-    width: 60, 
-    height: 60, 
-    borderRadius: 30, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    marginBottom: 16 
+  iconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16
   },
-  modalTitle: { 
-    fontSize: 20, 
-    fontWeight: '700', 
-    marginBottom: 8, 
-    textAlign: 'center' 
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 8,
+    textAlign: 'center'
   },
-  modalMessage: { 
-    fontSize: 15, 
-    textAlign: 'center', 
-    marginBottom: 24, 
-    lineHeight: 22, 
-    opacity: 0.8 
+  modalMessage: {
+    fontSize: 15,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 22,
+    opacity: 0.8
   },
-  modalButton: { 
-    paddingVertical: 12, 
-    borderRadius: 10, 
-    alignItems: 'center', 
-    justifyContent: 'center' 
+  modalButton: {
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
-  modalButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600' 
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: '600'
   },
 
   // Order Cards in Modal

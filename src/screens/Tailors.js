@@ -293,17 +293,13 @@ export default function TailorsScreen() {
     });
   };
 
-  const handleWhatsApp = (phone) => {
-    const url = `whatsapp://send?phone=${phone}`;
-    Linking.canOpenURL(url)
-      .then(supported => {
-        if (!supported) {
-          Alert.alert('Error', 'WhatsApp is not installed');
-        } else {
-          return Linking.openURL(url);
-        }
-      })
-      .catch(err => console.error('An error occurred', err));
+  const handleMessage = (selectedTailor) => {
+    console.log(selectedTailor);
+    navigation.navigate("ChatScreen", {
+      receiverPhone: selectedTailor.Phone,
+      receiverName: selectedTailor.Name,
+      receiverImage: selectedTailor.Image,
+    })
   };
 
   const validateOrder = () => {
@@ -434,9 +430,13 @@ export default function TailorsScreen() {
       />
 
       {/* --- MODAL 1: TAILOR DETAILS --- */}
-      <Modal visible={showTailorModal} transparent animationType="fade" onRequestClose={() => setShowTailorModal(false)}>
+      <Modal visible={showTailorModal} transparent animationType="slide" onRequestClose={() => setShowTailorModal(false)}>
         <View style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setShowTailorModal(false)} activeOpacity={1} />
           <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+
+            {/* Drag Indicator */}
+            <View style={[styles.dragIndicator, { backgroundColor: colors.border }]} />
 
             {/* Header */}
             <View style={styles.modalHeader}>
@@ -538,10 +538,10 @@ export default function TailorsScreen() {
                   {selectedTailor.hasCustomerMatch && (
                     <TouchableOpacity
                       style={[styles.whatsappBtn, { backgroundColor: colors.success }]}
-                      onPress={() => handleWhatsApp(selectedTailor.Phone)}
+                      onPress={() => handleMessage(selectedTailor)}
                     >
                       <AppIcons name="no" style={{ width: 20, height: 20, tintColor: 'white', marginRight: 8 }} />
-                      <Text style={{ color: 'white', fontWeight: 'bold' }}>WhatsApp Message</Text>
+                      <Text style={{ color: 'white', fontWeight: 'bold' }}>Message</Text>
                     </TouchableOpacity>
                   )}
                 </>
@@ -742,9 +742,23 @@ const styles = StyleSheet.create({
   cardSub: { fontSize: 13 },
   ratingBadge: { backgroundColor: 'rgba(255, 215, 0, 0.4)', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
 
-  // Modal Base
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center' },
-  modalContent: { width: width * 0.9, maxHeight: height * 0.85, borderRadius: 20, padding: 20, elevation: 10 },
+  // Modal Base (Updated for Bottom Sheet Style)
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
+  modalBackdrop: { flex: 1 },
+  modalContent: {
+    width: '100%',
+    maxHeight: '85%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  dragIndicator: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
   modalTitle: { fontSize: 20, fontWeight: '700' },
   closeX: { fontSize: 22, fontWeight: '600' },

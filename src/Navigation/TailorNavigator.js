@@ -51,12 +51,12 @@ export default function TailorNavigator() {
       <Stack.Screen name="Notification" component={Notification} />
       <Stack.Screen name="Customer" component={Customer} />
       <Stack.Screen name="CreateTemplates" component={CreateTemplates} options={{ headerShown: true }} />
-      <Stack.Screen name="ShopExpenses" component={ShopExpenses} options={{headerShown:false}}/>
+      <Stack.Screen name="ShopExpenses" component={ShopExpenses} options={{ headerShown: false }} />
       <Stack.Screen name="CustomerHistory" component={CustomerHistory} />
       <Stack.Screen name="ChatListScreen" component={ChatListScreen} options={{ headerShown: false }} />
       <Stack.Screen name="ChatScreen" component={ChatScreen} options={{ headerShown: false }} />
       <Stack.Screen name="FabricInventory" component={FabricInventory} />
-      <Stack.Screen name="ReportProblem" component={ReportProblem} />
+      <Stack.Screen name="ReportProblem" component={ReportProblem} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }
