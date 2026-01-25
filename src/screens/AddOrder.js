@@ -202,32 +202,77 @@ const AddOrder = ({ navigation, route }) => {
   };
 
   // --- INITIALIZATION --- //
+
+  // Reset all form states to default
+  const resetForm = () => {
+    setLoading(false);
+    setImage('');
+    setName('');
+    setPhone('');
+    setAddress('');
+    setErrors({});
+
+    setMeasurementFields([]);
+    setStep2Items([]);
+    setStep2Options({});
+
+    setClothType('');
+    setClothColor('');
+    setAdditionalInstructions('');
+    setOrderTypeTop('Normal');
+    setOrderTypeBottom(null); // Will be set to default in init if costList exists
+
+    setDesignTypeName('Select Design');
+    setOrderItems([]);
+
+    setExpandStep1(true);
+    setExpandStep2(false);
+    setExpandStep3(false);
+
+    setIsUpdate(false);
+    setOrderID4Update(null);
+    setFeedback({ visible: false, title: '', message: '', type: 'info', onConfirm: null });
+
+    inputRefs.current = {};
+  };
+
   useFocusEffect(
     useCallback(() => {
       const init = async () => {
-        await fetchCostList();
-        await fetchTemplates();
+        // 1. Reset State on Focus
+        resetForm();
+
+        // 2. Fetch Data
+        const [costs] = await Promise.all([
+          fetchCostList(),
+          fetchTemplates()
+        ]);
+
+        // 3. Set Default Cost Type if available
+        if (costs && costs.length > 0) {
+          setOrderTypeBottom(costs[0].type);
+        }
+
+        // 4. Handle Navigation Params (Edit or Pre-fill)
+        if (route?.params?.customer) {
+          loadCustomerData(route.params.customer);
+        } else if (route?.params?.orderDetails) {
+          loadOrderForUpdate(route.params.orderDetails);
+        }
       };
       init();
+
       return () => {
         // Cleanup on unmount/blur if needed
       };
-    }, [])
+    }, [route?.params])
   );
-
-  useEffect(() => {
-    if (route?.params?.customer) {
-      loadCustomerData(route.params.customer);
-    } else if (route?.params?.orderDetails) {
-      loadOrderForUpdate(route.params.orderDetails);
-    }
-  }, [route?.params]);
 
   const fetchCostList = async () => {
     try {
       const session = await getUserSession();
       const uniquePhone = session?.phone;
-      if (!uniquePhone) return;
+      if (!uniquePhone) return [];
 
       const app = getApp();
       const db = getFirestore(app);
@@ -236,9 +281,10 @@ const AddOrder = ({ navigation, route }) => {
 
       const costs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setCostList(costs);
-      if (costs.length > 0 && !orderTypeBottom) setOrderTypeBottom(costs[0].type);
+      return costs;
     } catch (e) {
       Logger.error('Fetch CostList', e);
+      return [];
     }
   };
 
@@ -252,8 +298,10 @@ const AddOrder = ({ navigation, route }) => {
       const snapshot = await getDocsSmart(templatesRef);
       const templates = snapshot.docs.map(d => ({ name: d.id, ...d.data() }));
       setDesignTypeData(templates);
+      return templates;
     } catch (e) {
       Logger.error('Fetch Templates', e);
+      return [];
     }
   };
 
@@ -431,10 +479,19 @@ const AddOrder = ({ navigation, route }) => {
     setClothType('');
     setClothColor('');
     setAdditionalInstructions('');
+    setOrderTypeTop('Normal');
+    if (costList.length > 0) setOrderTypeBottom(costList[0].type);
+
     setMeasurementFields([]);
     setStep2Items([]);
     setStep2Options({});
     setDesignTypeName('Select Design');
+
+    setExpandStep1(true);
+    setExpandStep2(false);
+    setExpandStep3(false);
+
+    inputRefs.current = {};
 
     showFeedback('Success', 'Item added to cart. You can add more or place the order.', 'success');
   };
@@ -563,6 +620,18 @@ const AddOrder = ({ navigation, route }) => {
   };
 
   // --- RENDERERS --- //
+  const handleMeasurementChange = (index, field, value, maxLength, nextField) => {
+    const text = value.replace(/[^0-9]/g, '');
+    setMeasurementFields(prev => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], [field]: text };
+      return updated;
+    });
+    if (text.length === maxLength && nextField) {
+      inputRefs.current[`${index}_${nextField}`]?.focus();
+    }
+  };
+
   const renderMeasurementInput = (input, idx) => (
     <View key={idx} style={[styles.mBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
       <View style={styles.mIconContainer}>
@@ -578,15 +647,7 @@ const AddOrder = ({ navigation, route }) => {
           keyboardType="number-pad"
           maxLength={2}
           value={input.x}
-          onChangeText={(v) => {
-            const text = v.replace(/[^0-9]/g, '');
-            const updated = [...measurementFields];
-            updated[idx].x = text;
-            setMeasurementFields(updated);
-            if (text.length === 2) {
-              inputRefs.current[`${idx}_y`]?.focus();
-            }
-          }}
+          onChangeText={(v) => handleMeasurementChange(idx, 'x', v, 2, 'y')}
         />
         <View style={styles.mInputStack}>
           <TextInput
@@ -597,15 +658,7 @@ const AddOrder = ({ navigation, route }) => {
             placeholder='0'
             maxLength={1}
             value={input.y}
-            onChangeText={(v) => {
-              const text = v.replace(/[^0-9]/g, '');
-              const updated = [...measurementFields];
-              updated[idx].y = text;
-              setMeasurementFields(updated);
-              if (text.length === 1) {
-                inputRefs.current[`${idx}_z`]?.focus();
-              }
-            }}
+            onChangeText={(v) => handleMeasurementChange(idx, 'y', v, 1, 'z')}
           />
           <View style={[styles.mDivider, { backgroundColor: colors.text }]} />
           <TextInput
@@ -616,12 +669,7 @@ const AddOrder = ({ navigation, route }) => {
             placeholder='0'
             maxLength={1}
             value={input.z}
-            onChangeText={(v) => {
-              const text = v.replace(/[^0-9]/g, '');
-              const updated = [...measurementFields];
-              updated[idx].z = text;
-              setMeasurementFields(updated);
-            }}
+            onChangeText={(v) => handleMeasurementChange(idx, 'z', v, 1, null)}
           />
         </View>
       </View>

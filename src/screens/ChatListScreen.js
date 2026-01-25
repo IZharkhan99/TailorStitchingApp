@@ -44,6 +44,7 @@ export default function ChatListScreen() {
     fab: '#007AFF',
     fabIcon: '#FFFFFF',
     shadow: isDark ? '#000000' : '#000000',
+    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
   };
 
   const [chats, setChats] = useState([]);
@@ -60,6 +61,16 @@ export default function ChatListScreen() {
   useEffect(() => {
     let unsubscribeChats = null;
     let unsubscribeCustomers = null;
+
+    // Track initialization of both listeners to prevent UI flickering
+    let customersLoaded = false;
+    let chatsLoaded = false;
+
+    const checkLoadingStatus = () => {
+      if (customersLoaded && chatsLoaded) {
+        setIsLoading(false);
+      }
+    };
 
     const initListeners = async () => {
       try {
@@ -82,6 +93,18 @@ export default function ChatListScreen() {
           });
           setCustomersMap(map);
           setAllCustomers(list);
+
+          if (!customersLoaded) {
+            customersLoaded = true;
+            checkLoadingStatus();
+          }
+        }, (error) => {
+          console.error('Error listening to customers:', error);
+          // Ensure we don't hang on loading if this fails
+          if (!customersLoaded) {
+            customersLoaded = true;
+            checkLoadingStatus();
+          }
         });
 
         // 2. Listen to Chats
@@ -105,7 +128,17 @@ export default function ChatListScreen() {
           });
 
           setChats(chatList);
-          setIsLoading(false);
+
+          if (!chatsLoaded) {
+            chatsLoaded = true;
+            checkLoadingStatus();
+          }
+        }, (error) => {
+          console.error('Error listening to chats:', error);
+          if (!chatsLoaded) {
+            chatsLoaded = true;
+            checkLoadingStatus();
+          }
         });
 
       } catch (error) {
@@ -255,9 +288,9 @@ export default function ChatListScreen() {
           ItemSeparatorComponent={() => <View style={[styles.separator, { backgroundColor: colors.border }]} />}
           ListEmptyComponent={
             <View style={styles.centerEmpty}>
-              <Image 
-                source={icons.search} 
-                style={{ width: 50, height: 50, tintColor: colors.border, marginBottom: 10, opacity: 0.5 }} 
+              <Image
+                source={icons.search}
+                style={{ width: 50, height: 50, tintColor: colors.border, marginBottom: 10, opacity: 0.5 }}
               />
               <Text style={{ color: colors.subText, fontSize: 16 }}>
                 {searchQuery ? 'No conversations found' : 'No recent conversations'}
@@ -278,21 +311,37 @@ export default function ChatListScreen() {
         <Text style={[styles.fabIconText, { color: colors.fabIcon }]}>+</Text>
       </TouchableOpacity>
 
-      {/* New Chat Modal */}
-      <Modal visible={isModalVisible} animationType="slide" presentationStyle="pageSheet">
-        <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-          <View style={styles.modalHeader}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>New Chat</Text>
-            <TouchableOpacity 
-              onPress={() => setModalVisible(false)} 
-              style={[styles.closeButton, { backgroundColor: colors.inputBg }]}
-            >
-              <Image source={icons.close} style={[styles.closeIcon, { tintColor: colors.text }]} />
-            </TouchableOpacity>
-          </View>
+      {/* New Chat Modal (Refactored to match ReportProblem.js style) */}
+      <Modal
+        visible={isModalVisible}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
+          <TouchableOpacity
+            style={styles.modalBackdrop}
+            onPress={() => setModalVisible(false)}
+            activeOpacity={1}
+          />
 
-          <View style={styles.searchContainer}>
-            <View style={[styles.searchBox, { backgroundColor: colors.inputBg }]}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>New Chat</Text>
+              <TouchableOpacity
+                onPress={() => setModalVisible(false)}
+                style={styles.closeButton}
+              >
+                <Image source={icons.close} style={[styles.closeIcon, { tintColor: colors.subText }]} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={[styles.searchBox, { backgroundColor: colors.inputBg, marginBottom: 16 }]}>
               <Image source={icons.search} style={[styles.searchIcon, { tintColor: colors.subText }]} />
               <TextInput
                 style={[styles.searchInput, { color: colors.text }]}
@@ -300,37 +349,37 @@ export default function ChatListScreen() {
                 placeholderTextColor={colors.placeholder}
                 value={modalSearchQuery}
                 onChangeText={setModalSearchQuery}
-                autoFocus
               />
             </View>
-          </View>
 
-          <FlatList
-            data={getFilteredModalCustomers()}
-            keyExtractor={item => item.id}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={[styles.modalItem, { borderBottomColor: colors.border }]}
-                onPress={() => openChat(item.id, item)}
-              >
-                <Image
-                  source={item.image ? { uri: item.image } : icons.defaultAvatar}
-                  style={styles.avatarSmall}
-                />
-                <View style={styles.modalItemInfo}>
-                  <Text style={[styles.modalItemName, { color: colors.text }]}>{item.name}</Text>
-                  <Text style={[styles.modalItemPhone, { color: colors.subText }]}>{item.phone}</Text>
+            <FlatList
+              data={getFilteredModalCustomers()}
+              keyExtractor={item => item.id}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={[styles.modalItem, { borderBottomColor: colors.border }]}
+                  onPress={() => openChat(item.id, item)}
+                >
+                  <Image
+                    source={item.image ? { uri: item.image } : icons.defaultAvatar}
+                    style={styles.avatarSmall}
+                  />
+                  <View style={styles.modalItemInfo}>
+                    <Text style={[styles.modalItemName, { color: colors.text }]}>{item.name}</Text>
+                    <Text style={[styles.modalItemPhone, { color: colors.subText }]}>{item.phone}</Text>
+                  </View>
+                </TouchableOpacity>
+              )}
+              contentContainerStyle={{ paddingBottom: 20 }}
+              showsVerticalScrollIndicator={false}
+              ListEmptyComponent={
+                <View style={styles.centerEmpty}>
+                  <Text style={{ color: colors.subText }}>No customers found.</Text>
                 </View>
-              </TouchableOpacity>
-            )}
-            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 20 }}
-            ListEmptyComponent={
-              <View style={styles.centerEmpty}>
-                <Text style={{ color: colors.subText }}>No customers found.</Text>
-              </View>
-            }
-          />
-        </SafeAreaView>
+              }
+            />
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -339,7 +388,7 @@ export default function ChatListScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   centerContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  
+
   // Header
   headerContainer: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 5 },
   headerTitle: { fontSize: 32, fontWeight: '800', letterSpacing: 0.5 },
@@ -399,18 +448,32 @@ const styles = StyleSheet.create({
   },
   fabIconText: { fontSize: 32, color: '#fff', fontWeight: '300', marginTop: -2 },
 
-  // Modal
-  modalHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    paddingHorizontal: 20, 
-    paddingVertical: 16, 
-    alignItems: 'center' 
+  // Modal Styles (Updated to match ReportProblem.js)
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
+  modalBackdrop: { flex: 1 },
+  modalContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    height: '85%', // Bottom sheet style
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  dragIndicator: { width: 40, height: 4, backgroundColor: '#E5E7EB', borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20
   },
   modalTitle: { fontSize: 20, fontWeight: '700' },
-  closeButton: { padding: 8, borderRadius: 20 },
-  closeIcon: { width: 16, height: 16 },
-  
+  closeButton: { padding: 4 },
+  closeIcon: { width: 20, height: 20 },
+
   modalItem: {
     flexDirection: 'row',
     alignItems: 'center',

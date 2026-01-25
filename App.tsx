@@ -11,7 +11,6 @@ import firestore from '@react-native-firebase/firestore';
 import { OneSignal } from 'react-native-onesignal';
 import { navigationRef } from './src/Navigation/RootNavigation';
 import { getUserSession } from './src/Components/getUserSession';
-
 const APP_ID = 'ca3441c2-9869-44af-a38f-85584e722199';
 
 const NOTIFICATION_STATUS = {
@@ -51,9 +50,7 @@ function App() {
 
   useEffect(() => {
     // 1. Initial Setup
-
     OneSignal.initialize(APP_ID);
-
     // 2. Notification Permission Request (The Gatekeeper)
     const requestNotificationPermission = async () => {
       const granted = await OneSignal.Notifications.requestPermission(true);

@@ -9,6 +9,7 @@ import {
   Keyboard,
   Alert,
   ActivityIndicator,
+  Image,
 } from 'react-native';
 import {
   getAuth,
@@ -241,6 +242,9 @@ const OtpVerification = ({ navigation, route }) => {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={styles.innerContainer}>
+        <View style={{ alignItems: 'center', marginBottom: 20 }}>
+          <Image source={require('../Resource/sewing-machine.png')} style={{ width: 100, height: 100, tintColor: colors.iconTint }} />
+        </View>
         <Text style={[styles.title, { color: colors.text }]}>Verify OTP</Text>
         <Text style={[styles.subtitle, { color: colors.subText }]}>
           Enter the 6-digit code sent to {UsersInfo.Phone}
