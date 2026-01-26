@@ -309,7 +309,7 @@ export default function ReportProblem({ navigation }) {
                     <TouchableOpacity style={styles.modalBackdrop} onPress={closeForm} activeOpacity={1} />
                     <View style={[styles.formModalContent, { backgroundColor: colors.modalBg }]}>
                         <View style={styles.dragIndicator} />
-                        
+
                         <View style={styles.formHeader}>
                             <Text style={[styles.formTitle, { color: colors.text }]}>
                                 {editingId ? 'Edit Report' : 'New Report'}
@@ -413,7 +413,7 @@ export default function ReportProblem({ navigation }) {
 const styles = StyleSheet.create({
     container: { flex: 1 },
     scrollContent: { padding: 16, paddingBottom: 100 },
-    
+
     // Header
     headerContainer: { marginTop: 10, marginBottom: 20 },
     title: { fontSize: 28, fontWeight: '700', marginBottom: 6 },
