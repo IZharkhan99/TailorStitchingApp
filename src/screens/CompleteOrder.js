@@ -74,6 +74,7 @@ const CompleteOrder = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [costList, setCostList] = useState({});
+  const [shopName, setShopName] = useState('');
 
   // Modal State
   const [modalVisible, setModalVisible] = useState(false);
@@ -84,6 +85,7 @@ const CompleteOrder = ({ navigation }) => {
   // Financials
   const [discount, setDiscount] = useState('');
   const [totals, setTotals] = useState({ subtotal: 0, paid: 0, unpaid: 0, netTotal: 0, balance: 0 });
+  const [hasUnpaidItems, setHasUnpaidItems] = useState(false);
 
   // Invoice / Receipt Modal
   const [recipModel, setRecipModel] = useState(false);
@@ -91,13 +93,22 @@ const CompleteOrder = ({ navigation }) => {
   const [sharing, setSharing] = useState(false);
 
   // --- DATA LOADING ---
-  const fetchCostList = async () => {
+  const fetchData = async () => {
     try {
       const db = getFirestore();
       const session = await getUserSession();
       const shopPhone = session?.phone;
       if (!shopPhone) return;
 
+      // 1. Fetch Shop Name
+      const userDocRef = doc(db, 'UsersData', shopPhone);
+      getDoc(userDocRef).then(docSnap => {
+        if (docSnap.exists()) {
+          setShopName(docSnap.data().Name || 'Prime Tailor App');
+        }
+      }).catch(err => console.log('Error fetching shop name:', err));
+
+      // 2. Fetch Cost List
       const costListRef = collection(db, 'UsersData', shopPhone, 'CostList');
       let snapshot;
       try {
@@ -117,7 +128,7 @@ const CompleteOrder = ({ navigation }) => {
       });
       setCostList(costData);
     } catch (error) {
-      console.error('Failed to fetch cost list', error);
+      console.error('Failed to fetch data', error);
     }
   };
 
@@ -141,7 +152,7 @@ const CompleteOrder = ({ navigation }) => {
           querySnapshot = await getDocsFromCache(ordersRef);
         } catch (e) {
           querySnapshot = await getDocsFromServer(ordersRef);
-        }
+        } 
         if (querySnapshot.empty) querySnapshot = await getDocsFromServer(ordersRef);
       }
 
@@ -175,7 +186,7 @@ const CompleteOrder = ({ navigation }) => {
   }, [search]);
 
   useEffect(() => {
-    fetchCostList();
+    fetchData();
     fetchCompleteOrders();
   }, []);
 
@@ -188,7 +199,6 @@ const CompleteOrder = ({ navigation }) => {
     const lower = text.toLowerCase();
     const filtered = list.filter(
       item =>
-
         normalizePhone(item.phone)?.toString().includes(lower)
     );
     setOrders(filtered);
@@ -202,11 +212,13 @@ const CompleteOrder = ({ navigation }) => {
   useEffect(() => {
     if (!Array.isArray(orderAmounts) || orderAmounts.length === 0) {
       setTotals({ subtotal: 0, paid: 0, unpaid: 0, netTotal: 0, balance: 0 });
+      setHasUnpaidItems(false);
       return;
     }
 
     let subtotal = 0;
-    let totalPaid = 0;
+    let totalPaidInput = 0;
+    let anyUnpaid = false;
 
     // Calculate totals for SELECTED orders only
     orderAmounts.forEach(o => {
@@ -214,19 +226,30 @@ const CompleteOrder = ({ navigation }) => {
         const p = Number(o.paid || 0);
         const u = Number(o.unpaid || 0);
         subtotal += (p + u);
-        totalPaid += p;
+        totalPaidInput += p;
+        if (u > 0) anyUnpaid = true;
       }
     });
 
-    const discountVal = parseFloat(discount) || 0;
-    const netTotal = Math.max(subtotal - discountVal, 0);
-    const balance = Math.max(netTotal - totalPaid, 0);
+    setHasUnpaidItems(anyUnpaid);
+
+    // If there are unpaid items, discount is disabled (effectively 0)
+    const discountVal = anyUnpaid ? 0 : (parseFloat(discount) || 0);
+    
+    // Logic: 
+    // Total Payable = Subtotal - Discount
+    // Paid = TotalPaidInput - Discount (Effective paid amount)
+    // Balance = Total Payable - Paid
+    
+    const totalPayable = subtotal - discountVal;
+    const effectivePaid = Math.max(totalPaidInput - discountVal, 0);
+    const balance = Math.max(totalPayable - effectivePaid, 0);
 
     setTotals({
       subtotal,
-      paid: totalPaid,
-      unpaid: subtotal - totalPaid,
-      netTotal,
+      paid: effectivePaid,
+      unpaid: subtotal - totalPaidInput, // Raw unpaid amount from inputs
+      netTotal: totalPayable,
       balance
     });
   }, [orderAmounts, discount]);
@@ -331,7 +354,7 @@ const CompleteOrder = ({ navigation }) => {
 
       const shareOptions = {
         title: 'Invoice',
-        message: `Hello ${selectedOrder?.name}, here is your invoice from PrimeTailor App.`,
+        message: `Hello ${selectedOrder?.name}, here is your invoice from ${shopName || 'PrimeTailor App'}.`,
         url: uri,
         social: Share.Social.WHATSAPP,
         whatsAppNumber: selectedOrder?.phone // Auto-fill number if possible
@@ -379,6 +402,10 @@ const CompleteOrder = ({ navigation }) => {
       const existingData = docSnap.data();
       const allOrders = existingData.orders || [];
 
+      // Calculate discount per item
+      const discountVal = hasUnpaidItems ? 0 : (parseFloat(discount) || 0);
+      const discountPerItem = selectedCount > 0 ? discountVal / selectedCount : 0;
+
       const updatedOrders = allOrders.map(order => {
         const matchIndex = selectedOrder.orders.findIndex(o => o.id === order.id);
         // Process only if matched AND selected
@@ -386,13 +413,15 @@ const CompleteOrder = ({ navigation }) => {
           const enteredPaid = Number(orderAmounts[matchIndex]?.paid || 0);
           const enteredUnpaid = Number(orderAmounts[matchIndex]?.unpaid || 0);
 
+          // Apply discount to the paid amount if applicable
+          const finalPaid = Math.max(enteredPaid - discountPerItem, 0);
+
           return {
             ...order,
             Status: 'Finished',
-            AmountStatus: { Paid: enteredPaid, Unpaid: enteredUnpaid },
+            AmountStatus: { Paid: finalPaid, Unpaid: enteredUnpaid },
             completeAt: formatDateTime(),
-            // Distribute discount across selected items
-            discountApplied: discount ? (parseFloat(discount) / selectedCount).toFixed(2) : 0
+            discountApplied: discountPerItem.toFixed(2)
           };
         }
         return order;
@@ -617,31 +646,42 @@ const CompleteOrder = ({ navigation }) => {
                 <View style={styles.totalRow}>
                   <Text style={[styles.totalLabel, { color: colors.text, alignSelf: 'center' }]}>Discount:</Text>
                   <TextInput
-                    style={[styles.discountInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.inputBg }]}
+                    style={[styles.discountInput, { 
+                      color: hasUnpaidItems ? colors.subText : colors.text, 
+                      borderColor: colors.border, 
+                      backgroundColor: hasUnpaidItems ? colors.background : colors.inputBg 
+                    }]}
                     placeholder="0"
                     placeholderTextColor={colors.placeholder}
                     keyboardType="numeric"
                     value={discount}
                     onChangeText={setDiscount}
+                    editable={!hasUnpaidItems}
                   />
                 </View>
 
                 <View style={[styles.divider, { marginVertical: 8 }]} />
 
                 <View style={styles.totalRow}>
-                  <Text style={[styles.totalLabel, { color: colors.text }]}>Net Total:</Text>
+                  <Text style={[styles.totalLabel, { color: colors.text }]}>Total Payable:</Text>
                   <Text style={[styles.totalValue, { color: colors.primary }]}>Rs. {totals.netTotal}</Text>
                 </View>
                 <View style={styles.totalRow}>
                   <Text style={[styles.totalLabel, { color: colors.text }]}>Paid Amount:</Text>
                   <Text style={[styles.totalValue, { color: colors.success }]}>Rs. {totals.paid}</Text>
                 </View>
-                <View style={styles.totalRow}>
-                  <Text style={[styles.totalLabel, { color: colors.text }]}>Balance Due:</Text>
-                  <Text style={[styles.totalValue, { color: totals.balance > 0 ? colors.danger : colors.success }]}>
-                    Rs. {totals.balance}
-                  </Text>
-                </View>
+                
+                {totals.balance <= 0 ? (
+                  <View style={styles.totalRow}>
+                    <Text style={[styles.totalLabel, { color: colors.text }]}>Status:</Text>
+                    <Text style={[styles.totalValue, { color: colors.success }]}>Fully Paid</Text>
+                  </View>
+                ) : (
+                  <View style={styles.totalRow}>
+                    <Text style={[styles.totalLabel, { color: colors.text }]}>Amount Due:</Text>
+                    <Text style={[styles.totalValue, { color: colors.danger }]}>Rs. {totals.balance}</Text>
+                  </View>
+                )}
               </View>
 
               {/* Action Button */}
@@ -672,7 +712,7 @@ const CompleteOrder = ({ navigation }) => {
               <ViewShot ref={viewShotRef} options={{ format: 'jpg', quality: 0.9 }} style={{ backgroundColor: '#FFF', padding: 20 }}>
                 {/* Invoice Header */}
                 <View style={{ alignItems: 'center', marginBottom: 20 }}>
-                  <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#000' }}>PRIME TAILOR APP</Text>
+                  <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#000' }}>{shopName || 'PRIME TAILOR APP'}</Text>
                   <Text style={{ fontSize: 12, color: '#666' }}>Professional Stitching Services</Text>
                   <Text style={{ fontSize: 12, color: '#666', marginTop: 4 }}>{formatDateTime()}</Text>
                 </View>
@@ -705,15 +745,21 @@ const CompleteOrder = ({ navigation }) => {
                 {/* Totals */}
                 <View style={{ alignItems: 'flex-end', marginTop: 10, borderTopWidth: 1, borderTopColor: '#EEE', paddingTop: 10 }}>
                   <Text style={{ color: '#000' }}>Subtotal:  {totals.subtotal}</Text>
-                  {Number(discount) > 0 && <Text style={{ color: '#FF3B30' }}>Discount: -{discount}</Text>}
-                  <Text style={{ fontWeight: 'bold', fontSize: 16, marginTop: 5, color: '#000' }}>Total:  {totals.netTotal}</Text>
-                  <Text style={{ color: '#34C759', marginTop: 5 }}>Paid:  {totals.paid}</Text>
-                  <Text style={{ color: totals.balance > 0 ? '#FF3B30' : '#34C759' }}>Balance:  {totals.balance}</Text>
+                  {Number(discount) > 0 && !hasUnpaidItems && <Text style={{ color: '#FF3B30' }}>Discount: -{discount}</Text>}
+                  <Text style={{ fontWeight: 'bold', fontSize: 16, marginTop: 5, color: '#000' }}>Total Payable:  {totals.netTotal}</Text>
+                  <Text style={{ color: '#34C759', marginTop: 5 }}>Paid Amount:  {totals.paid}</Text>
+                  
+                  {totals.balance <= 0 ? (
+                    <Text style={{ color: '#34C759', marginTop: 5, fontWeight: 'bold' }}>Status: Fully Paid</Text>
+                  ) : (
+                    <Text style={{ color: '#FF3B30', marginTop: 5, fontWeight: 'bold' }}>Amount Due:  {totals.balance}</Text>
+                  )}
                 </View>
 
                 {/* Footer */}
                 <View style={{ marginTop: 30, alignItems: 'center' }}>
-                  <Text style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>Thank you for your business!</Text>
+                  <Text style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>Thank you for choosing Prime Tailor App!</Text>
+                  <Text style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>We appreciate your support 🙌</Text>                  
                 </View>
               </ViewShot>
             </ScrollView>

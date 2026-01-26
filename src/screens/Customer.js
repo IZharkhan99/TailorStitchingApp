@@ -78,7 +78,7 @@ const FeedbackModal = ({ visible, title, message, type, onClose, colors }) => {
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={formStyles.modalOverlay}>
+      <View style={formStyles.modalOverlaySuccess}>
         <View style={[formStyles.alertContent, { backgroundColor: colors.modalBg }]}>
           <View style={[formStyles.iconCircle, { backgroundColor: type === 'success' ? colors.success + '20' : colors.danger + '20' }]}>
             <Text style={{ fontSize: 32 }}>{type === 'success' ? '✓' : (type === 'error' ? '⚠️' : 'ℹ️')}</Text>
@@ -1415,7 +1415,13 @@ const formStyles = StyleSheet.create({
   // --- MODAL & ALERT STYLES (Duplicated for Form View) ---
   modalOverlay: {
     flex: 1,
-    alignItems: 'center',
+    //alignItems: 'center',
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  modalOverlaySuccess: {
+    flex: 1,
+    alignItems: 'center',   
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   modalBackdrop: {
