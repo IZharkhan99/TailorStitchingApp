@@ -62,55 +62,67 @@ const iconList = [
   { name: 'i22' }, { name: 'i23' },
 ];
 
-// --- CUSTOM MODAL FOR FEEDBACK ---
+// --- CUSTOM MODAL FOR FEEDBACK (Refactored to match ReportProblem.js) ---
 const FeedbackModal = ({ visible, title, message, type, onClose, onConfirm, colors }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  if (!visible) return null;
 
   // Fallback colors if not provided
   const primaryColor = colors?.primary || '#007AFF';
-  const bgColor = colors?.modalBg || (isDark ? '#1E1E1E' : '#FFFFFF');
-  const textColor = colors?.text || (isDark ? '#FFFFFF' : '#1A1A1A');
-  const subTextColor = colors?.subText || (isDark ? '#A1A1A1' : '#6E7A8A');
-  const borderColor = colors?.border || (isDark ? '#333333' : '#E5E7EB');
+  const dangerColor = colors?.danger || '#FF3B30';
+  const successColor = colors?.success || '#34C759';
+  const modalBg = colors?.modalBg || '#FFFFFF';
+  const textColor = colors?.text || '#1A1A1A';
+  const subTextColor = colors?.subText || '#6E7A8A';
+  const inputBg = colors?.inputBg || '#F9FAFB';
 
-  if (!visible) return null;
+  const isError = type === 'error';
+  const isConfirm = type === 'confirm';
+  const isSuccess = type === 'success';
+
+  let icon = 'ℹ️';
+  let iconBg = primaryColor + '20';
+  if (isError) { icon = '⚠️'; iconBg = dangerColor + '20'; }
+  else if (isConfirm) { icon = '⚠️'; iconBg = dangerColor + '20'; }
+  else if (isSuccess) { icon = '✅'; iconBg = successColor + '20'; }
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
-        <View style={[styles.modalContainer, { backgroundColor: bgColor }]}>
-          <Text style={[styles.modalTitle, { color: type === 'error' ? '#FF3B30' : textColor }]}>
+        <View style={[styles.alertContent, { backgroundColor: modalBg }]}>
+          <View style={[styles.iconCircle, { backgroundColor: iconBg }]}>
+            <Text style={{ fontSize: 32 }}>{icon}</Text>
+          </View>
+
+          <Text style={[styles.modalTitle, { color: textColor }]}>
             {title}
           </Text>
           <Text style={[styles.modalMessage, { color: subTextColor }]}>
             {message}
           </Text>
-          <View style={styles.modalBtnRow}>
-            {onConfirm ? (
-              <>
-                <TouchableOpacity
-                  style={[styles.secondaryBtn, { flex: 1, marginRight: 10, borderWidth: 1, borderColor: borderColor }]}
-                  onPress={onClose}
-                >
-                  <Text style={[styles.secondaryBtnText, { color: textColor }]}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.primaryBtn, { flex: 1, backgroundColor: primaryColor }]}
-                  onPress={onConfirm}
-                >
-                  <Text style={styles.primaryBtnText}>Confirm</Text>
-                </TouchableOpacity>
-              </>
-            ) : (
+
+          {onConfirm ? (
+            <View style={styles.modalActionRow}>
               <TouchableOpacity
-                style={[styles.primaryBtn, { flex: 1, backgroundColor: primaryColor }]}
+                style={[styles.modalButton, { backgroundColor: inputBg, flex: 1, marginRight: 8 }]}
                 onPress={onClose}
               >
-                <Text style={styles.primaryBtnText}>OK</Text>
+                <Text style={[styles.modalButtonText, { color: textColor }]}>Cancel</Text>
               </TouchableOpacity>
-            )}
-          </View>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: dangerColor, flex: 1, marginLeft: 8 }]}
+                onPress={onConfirm}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Confirm</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={[styles.modalButton, { backgroundColor: primaryColor, width: '100%' }]}
+              onPress={onClose}
+            >
+              <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Okay</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     </Modal>
@@ -914,11 +926,27 @@ const AddOrder = ({ navigation, route }) => {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* --- DESIGN MODAL --- */}
-      <Modal visible={showDesignModal} transparent animationType="fade" onRequestClose={() => setShowDesignModal(false)}>
-        <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowDesignModal(false)}>
-          <View style={[styles.modalContainer, { backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Select Design</Text>
+      {/* --- DESIGN MODAL (Refactored to Bottom Sheet) --- */}
+      <Modal
+        visible={showDesignModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowDesignModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setShowDesignModal(false)} activeOpacity={1} />
+          <View style={[styles.formModalContent, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.dragIndicator} />
+
+            <View style={styles.formHeader}>
+              <Text style={[styles.formTitle, { color: colors.text }]}>
+                Select Design
+              </Text>
+              <TouchableOpacity onPress={() => setShowDesignModal(false)} style={styles.closeButton}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
             <FlatList
               data={designTypeData}
               keyExtractor={(item) => item.name}
@@ -932,7 +960,7 @@ const AddOrder = ({ navigation, route }) => {
               )}
             />
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
 
       <FeedbackModal
@@ -992,12 +1020,51 @@ const styles = StyleSheet.create({
   secondaryBtn: { height: 50, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   secondaryBtnText: { fontSize: 16, fontWeight: 'bold' },
 
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
-  modalContainer: { width: '100%', maxWidth: 400, borderRadius: 16, padding: 20, elevation: 5 },
-  modalTitle: { fontSize: 20, fontWeight: 'bold', marginBottom: 8 },
-  modalMessage: { fontSize: 16, marginBottom: 20 },
+  // --- MODAL STYLES (Refactored) ---
+  modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
+  modalBackdrop: { flex: 1 },
+
+  // Alert Modal Content
+  alertContent: {
+    width: width * 0.85,
+    maxWidth: 340,
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginBottom: 'auto',
+    marginTop: 'auto',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  iconCircle: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  modalTitle: { fontSize: 20, fontWeight: '700', marginBottom: 8, textAlign: 'center' },
+  modalMessage: { fontSize: 15, textAlign: 'center', marginBottom: 24, lineHeight: 22, opacity: 0.8 },
+  modalActionRow: { flexDirection: 'row', width: '100%' },
+  modalButton: { paddingVertical: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  modalButtonText: { fontSize: 16, fontWeight: '600' },
+
+  // Form/Bottom Sheet Modal Content
+  formModalContent: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    paddingBottom: 40,
+    minHeight: '50%',
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  dragIndicator: { width: 40, height: 4, backgroundColor: '#E5E7EB', borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
+  formHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  formTitle: { fontSize: 20, fontWeight: '700' },
+  closeButton: { padding: 4 },
   modalItem: { paddingVertical: 14, borderBottomWidth: 1 },
-  modalBtnRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 10 },
 
   // New Feature Styles
   featureGroup: { marginBottom: 16 },

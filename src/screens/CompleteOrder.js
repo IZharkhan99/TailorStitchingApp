@@ -16,8 +16,6 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
-  Linking,
-  PermissionsAndroid
 } from 'react-native';
 import {
   getFirestore,
@@ -41,7 +39,7 @@ const icons = {
   search: require('./../Resource/search.png'),
   close: require('./../Resource/Close.png'),
   profile: require('./../Resource/profile.png'),
-  whatsapp: require('./../Resource/whatsapp.png'), // Assuming you have this or use a placeholder
+  whatsapp: require('./../Resource/whatsapp.png'),
 };
 
 const CompleteOrder = ({ navigation }) => {
@@ -65,6 +63,8 @@ const CompleteOrder = ({ navigation }) => {
     urgent: '#FF3B30',
     highlight: isDark ? '#1A2A3A' : '#E0F7FF',
     overlay: 'rgba(0,0,0,0.6)',
+    dragIndicator: isDark ? '#404040' : '#E5E7EB',
+    avatarBg: isDark ? '#333333' : '#EEEEEE',
   };
 
   // --- STATE ---
@@ -152,7 +152,7 @@ const CompleteOrder = ({ navigation }) => {
           querySnapshot = await getDocsFromCache(ordersRef);
         } catch (e) {
           querySnapshot = await getDocsFromServer(ordersRef);
-        } 
+        }
         if (querySnapshot.empty) querySnapshot = await getDocsFromServer(ordersRef);
       }
 
@@ -235,12 +235,12 @@ const CompleteOrder = ({ navigation }) => {
 
     // If there are unpaid items, discount is disabled (effectively 0)
     const discountVal = anyUnpaid ? 0 : (parseFloat(discount) || 0);
-    
-    // Logic: 
+
+    // Logic:
     // Total Payable = Subtotal - Discount
     // Paid = TotalPaidInput - Discount (Effective paid amount)
     // Balance = Total Payable - Paid
-    
+
     const totalPayable = subtotal - discountVal;
     const effectivePaid = Math.max(totalPaidInput - discountVal, 0);
     const balance = Math.max(totalPayable - effectivePaid, 0);
@@ -462,7 +462,7 @@ const CompleteOrder = ({ navigation }) => {
         <View style={styles.cardInner}>
           <Image
             source={item.image ? { uri: item.image } : icons.profile}
-            style={[styles.avatar, { borderColor: isUrgent ? colors.urgent : colors.border }]}
+            style={[styles.avatar, { borderColor: isUrgent ? colors.urgent : colors.border, backgroundColor: colors.avatarBg }]}
           />
           <View style={styles.cardInfo}>
             <View style={styles.cardHeaderRow}>
@@ -532,7 +532,7 @@ const CompleteOrder = ({ navigation }) => {
         {/* Expandable Inputs */}
         {isExpanded && (
           <View style={styles.expandedContent}>
-            <View style={styles.divider} />
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <View style={styles.inputRow}>
               <Text style={[styles.inputLabel, { color: colors.text }]}>Paid:</Text>
               <TextInput
@@ -622,7 +622,7 @@ const CompleteOrder = ({ navigation }) => {
             activeOpacity={1}
           />
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
-            <View style={styles.dragIndicator} />
+            <View style={[styles.dragIndicator, { backgroundColor: colors.dragIndicator }]} />
 
             <View style={styles.modalHeaderRow}>
               <Text style={[styles.modalTitleText, { color: colors.text }]}>
@@ -633,7 +633,7 @@ const CompleteOrder = ({ navigation }) => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView showsVerticalScrollIndicator={false}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
               {selectedOrder?.orders?.map((order, idx) => renderOrderInModal(order, idx))}
 
               {/* Totals & Discount */}
@@ -646,10 +646,10 @@ const CompleteOrder = ({ navigation }) => {
                 <View style={styles.totalRow}>
                   <Text style={[styles.totalLabel, { color: colors.text, alignSelf: 'center' }]}>Discount:</Text>
                   <TextInput
-                    style={[styles.discountInput, { 
-                      color: hasUnpaidItems ? colors.subText : colors.text, 
-                      borderColor: colors.border, 
-                      backgroundColor: hasUnpaidItems ? colors.background : colors.inputBg 
+                    style={[styles.discountInput, {
+                      color: hasUnpaidItems ? colors.subText : colors.text,
+                      borderColor: colors.border,
+                      backgroundColor: hasUnpaidItems ? colors.background : colors.inputBg
                     }]}
                     placeholder="0"
                     placeholderTextColor={colors.placeholder}
@@ -660,7 +660,7 @@ const CompleteOrder = ({ navigation }) => {
                   />
                 </View>
 
-                <View style={[styles.divider, { marginVertical: 8 }]} />
+                <View style={[styles.divider, { marginVertical: 8, backgroundColor: colors.divider }]} />
 
                 <View style={styles.totalRow}>
                   <Text style={[styles.totalLabel, { color: colors.text }]}>Total Payable:</Text>
@@ -670,7 +670,7 @@ const CompleteOrder = ({ navigation }) => {
                   <Text style={[styles.totalLabel, { color: colors.text }]}>Paid Amount:</Text>
                   <Text style={[styles.totalValue, { color: colors.success }]}>Rs. {totals.paid}</Text>
                 </View>
-                
+
                 {totals.balance <= 0 ? (
                   <View style={styles.totalRow}>
                     <Text style={[styles.totalLabel, { color: colors.text }]}>Status:</Text>
@@ -683,8 +683,10 @@ const CompleteOrder = ({ navigation }) => {
                   </View>
                 )}
               </View>
+            </ScrollView>
 
-              {/* Action Button */}
+            {/* Fixed Action Button */}
+            <View style={{ paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.divider }}>
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: colors.primary }]}
                 onPress={handlePreviewInvoice}
@@ -692,9 +694,7 @@ const CompleteOrder = ({ navigation }) => {
               >
                 <Text style={styles.primaryButtonText}>Preview Invoice</Text>
               </TouchableOpacity>
-
-              <View style={{ height: 20 }} />
-            </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -703,13 +703,29 @@ const CompleteOrder = ({ navigation }) => {
       <Modal
         visible={recipModel}
         transparent
-        animationType="fade"
+        animationType="slide"
         onRequestClose={() => setRecipModel(false)}
       >
-        <View style={[styles.centeredOverlay, { backgroundColor: colors.overlay }]}>
-          <View style={[styles.invoiceContainer, { backgroundColor: '#FFF' }]}>
-            <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-              <ViewShot ref={viewShotRef} options={{ format: 'jpg', quality: 0.9 }} style={{ backgroundColor: '#FFF', padding: 20 }}>
+        <View style={styles.bottomSheetOverlay}>
+          <TouchableOpacity
+            style={styles.bottomSheetBackdrop}
+            onPress={() => setRecipModel(false)}
+            activeOpacity={1}
+          />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+            <View style={[styles.dragIndicator, { backgroundColor: colors.dragIndicator }]} />
+
+            <View style={styles.modalHeaderRow}>
+              <Text style={[styles.modalTitleText, { color: colors.text }]}>
+                Invoice Preview
+              </Text>
+              <TouchableOpacity onPress={() => setRecipModel(false)} style={styles.closeBtn}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
+              <ViewShot ref={viewShotRef} options={{ format: 'jpg', quality: 0.9 }} style={{ backgroundColor: '#FFF', padding: 20, borderRadius: 8 }}>
                 {/* Invoice Header */}
                 <View style={{ alignItems: 'center', marginBottom: 20 }}>
                   <Text style={{ fontSize: 24, fontWeight: 'bold', color: '#000' }}>{shopName || 'PRIME TAILOR APP'}</Text>
@@ -748,7 +764,7 @@ const CompleteOrder = ({ navigation }) => {
                   {Number(discount) > 0 && !hasUnpaidItems && <Text style={{ color: '#FF3B30' }}>Discount: -{discount}</Text>}
                   <Text style={{ fontWeight: 'bold', fontSize: 16, marginTop: 5, color: '#000' }}>Total Payable:  {totals.netTotal}</Text>
                   <Text style={{ color: '#34C759', marginTop: 5 }}>Paid Amount:  {totals.paid}</Text>
-                  
+
                   {totals.balance <= 0 ? (
                     <Text style={{ color: '#34C759', marginTop: 5, fontWeight: 'bold' }}>Status: Fully Paid</Text>
                   ) : (
@@ -759,13 +775,13 @@ const CompleteOrder = ({ navigation }) => {
                 {/* Footer */}
                 <View style={{ marginTop: 30, alignItems: 'center' }}>
                   <Text style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>Thank you for choosing Prime Tailor App!</Text>
-                  <Text style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>We appreciate your support 🙌</Text>                  
+                  <Text style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>We appreciate your support 🙌</Text>
                 </View>
               </ViewShot>
             </ScrollView>
 
-            {/* Invoice Actions */}
-            <View style={styles.invoiceActions}>
+            {/* Fixed Invoice Actions */}
+            <View style={[styles.invoiceActions, { backgroundColor: colors.modalBg, borderTopColor: colors.divider }]}>
               <TouchableOpacity
                 style={[styles.actionBtn, { backgroundColor: '#25D366' }]}
                 onPress={handleShareWhatsApp}
@@ -782,13 +798,6 @@ const CompleteOrder = ({ navigation }) => {
                 <Text style={styles.actionBtnText}>Complete Order</Text>
               </TouchableOpacity>
             </View>
-
-            <TouchableOpacity
-              style={{ position: 'absolute', top: 10, right: 10, padding: 5 }}
-              onPress={() => setRecipModel(false)}
-            >
-              <Text style={{ fontSize: 20, color: '#000' }}>✕</Text>
-            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -812,7 +821,7 @@ const styles = StyleSheet.create({
   emptyContainer: { alignItems: 'center', marginTop: 50 },
   card: { borderRadius: 12, marginBottom: 12, elevation: 2, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, borderWidth: 1 },
   cardInner: { flexDirection: 'row', alignItems: 'center', padding: 12 },
-  avatar: { width: 55, height: 55, borderRadius: 27.5, borderWidth: 2, backgroundColor: '#eee' },
+  avatar: { width: 55, height: 55, borderRadius: 27.5, borderWidth: 2 },
   cardInfo: { flex: 1, marginLeft: 14, justifyContent: 'center' },
   cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 8 },
   nameText: { fontSize: 16, fontWeight: '600', marginBottom: 2, maxWidth: '70%' },
@@ -836,7 +845,7 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 10,
   },
-  dragIndicator: { width: 40, height: 4, backgroundColor: '#E5E7EB', borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
+  dragIndicator: { width: 40, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 20 },
   modalHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   modalTitleText: { fontSize: 20, fontWeight: '700' },
   closeBtn: { padding: 4 },
@@ -848,7 +857,7 @@ const styles = StyleSheet.create({
   modalOrderTitle: { fontWeight: '700', fontSize: 14 },
   modalOrderBadge: { fontSize: 10, fontWeight: 'bold' },
   expandedContent: { padding: 12, paddingTop: 0 },
-  divider: { height: 1, backgroundColor: '#EEE', marginVertical: 8 },
+  divider: { height: 1, marginVertical: 8 },
 
   // Inputs inside Modal
   inputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
@@ -863,13 +872,11 @@ const styles = StyleSheet.create({
   discountInput: { width: 100, borderWidth: 1, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 8, textAlign: 'right', fontSize: 14 },
 
   // Action Button
-  primaryButton: { borderRadius: 10, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 4, marginTop: 20 },
+  primaryButton: { borderRadius: 10, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 4, marginTop: 10 },
   primaryButtonText: { fontSize: 16, fontWeight: '700', color: '#FFFFFF' },
 
   // Invoice Modal
-  centeredOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-  invoiceContainer: { width: '100%', maxHeight: '85%', borderRadius: 16, overflow: 'hidden', elevation: 10 },
-  invoiceActions: { flexDirection: 'row', padding: 16, borderTopWidth: 1, borderTopColor: '#EEE', backgroundColor: '#F9F9F9' },
+  invoiceActions: { flexDirection: 'row', paddingVertical: 16, borderTopWidth: 1, marginTop: 10 },
   actionBtn: { flex: 1, paddingVertical: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center', marginHorizontal: 5 },
   actionBtnText: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
 });

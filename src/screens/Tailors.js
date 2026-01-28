@@ -16,6 +16,7 @@ import {
   StatusBar,
   Linking,
   Platform,
+  RefreshControl,
 } from 'react-native';
 import {
   collection,
@@ -50,7 +51,15 @@ const iconList = [
 ];
 
 // --- Helper: Cache First Strategy for Offline Robustness ---
-const fetchDocsSmart = async (queryRef) => {
+const fetchDocsSmart = async (queryRef, forceServer = false) => {
+  if (forceServer) {
+    try {
+      return await getDocsFromServer(queryRef);
+    } catch (e) {
+      console.warn('Force server fetch failed, falling back to default', e);
+      return await getDocs(queryRef);
+    }
+  }
   try {
     // 1. Try Local Cache First
     const snapshot = await getDocsFromCache(queryRef);
@@ -115,6 +124,7 @@ export default function TailorsScreen() {
   // --- UI State ---
   const [searchText, setSearchText] = useState('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [visibleCount, setVisibleCount] = useState(5);
   const [showTailorModal, setShowTailorModal] = useState(false);
   const [showOrderModal, setShowOrderModal] = useState(false);
@@ -168,28 +178,30 @@ export default function TailorsScreen() {
   }, [searchText, tailors]);
 
   // --- Data Loading ---
-  const loadSessionAndTailors = async () => {
+  const loadSessionAndTailors = async (isRefresh = false) => {
     try {
-      setLoading(true);
+      if (!isRefresh) setLoading(true);
       const session = await getUserSession();
       const phone = normalizePhone(session?.phone);
       if (phone) {
-        await fetchTailorsAndMatchCustomer(phone);
+        await fetchTailorsAndMatchCustomer(phone, isRefresh);
       } else {
         // Handle guest or no session if needed
-        setLoading(false);
+        if (!isRefresh) setLoading(false);
+        if (isRefresh) setRefreshing(false);
       }
     } catch (error) {
       console.error('Error loading session:', error);
-      setLoading(false);
+      if (!isRefresh) setLoading(false);
+      if (isRefresh) setRefreshing(false);
     }
   };
 
-  const fetchTailorsAndMatchCustomer = async (userPhone) => {
+  const fetchTailorsAndMatchCustomer = async (userPhone, isRefresh = false) => {
     try {
       const usersCollectionRef = collection(db, 'UsersData');
       // Fetch all potential tailors
-      const querySnapshot = await fetchDocsSmart(usersCollectionRef);
+      const querySnapshot = await fetchDocsSmart(usersCollectionRef, isRefresh);
 
       const tailorsDocs = querySnapshot.docs.filter(doc => doc.data().Role === 'Tailor');
 
@@ -205,7 +217,7 @@ export default function TailorsScreen() {
           const customerQuery = query(customersRef, where('phone', '==', userPhone));
 
           // Use smart fetch for sub-collection
-          const customerSnapshot = await fetchDocsSmart(customerQuery);
+          const customerSnapshot = await fetchDocsSmart(customerQuery, isRefresh);
           const hasCustomerMatch = !customerSnapshot.empty;
 
           if (hasCustomerMatch && !firstMatchingCustomer) {
@@ -220,7 +232,7 @@ export default function TailorsScreen() {
 
             // Fetch designs for the first connected tailor
             const designsRef = collection(db, 'UsersData', tailorData.id, 'Customers', customerDoc.id, 'Designs');
-            const designSnap = await fetchDocsSmart(designsRef);
+            const designSnap = await fetchDocsSmart(designsRef, isRefresh);
             firstMatchingDesigns = designSnap.docs.map(d => ({ id: d.id, ...d.data() }));
           }
 
@@ -241,9 +253,15 @@ export default function TailorsScreen() {
       console.error('Error matching tailors:', error);
       Alert.alert('Network Error', 'Could not load tailors. Please check your connection.');
     } finally {
-      setLoading(false);
+      if (isRefresh) setRefreshing(false);
+      else setLoading(false);
     }
   };
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    loadSessionAndTailors(true);
+  }, []);
 
   const fetchTailorSpecifics = async (tailor) => {
     try {
@@ -392,7 +410,8 @@ export default function TailorsScreen() {
 
   if (loading && tailors.length === 0) {
     return (
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center' }]}>
+      <SafeAreaView style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center' }]}
+      >
         <ActivityIndicator size="large" color={colors.primary} />
       </SafeAreaView>
     );
@@ -422,6 +441,14 @@ export default function TailorsScreen() {
         contentContainerStyle={{ paddingBottom: 20 }}
         onEndReached={() => setVisibleCount(v => v + 5)}
         onEndReachedThreshold={0.5}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
         ListEmptyComponent={
           <View style={styles.centerEmpty}>
             <Text style={{ color: colors.subText }}>No tailors found.</Text>

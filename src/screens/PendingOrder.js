@@ -14,8 +14,10 @@ import {
   Alert,
   Linking,
   ActivityIndicator,
-  Dimensions
+  Dimensions,
+  RefreshControl
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import { getApp } from '@react-native-firebase/app';
 import {
   getFirestore,
@@ -23,9 +25,10 @@ import {
   doc,
   updateDoc,
   deleteDoc,
-  onSnapshot,
   query,
-  orderBy
+  orderBy,
+  getDocsFromCache,
+  getDocsFromServer
 } from '@react-native-firebase/firestore';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -73,6 +76,7 @@ const PendingOrder = ({ navigation, route }) => {
   const [filteredOrders, setFilteredOrders] = useState([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Modals
   const [selectedCustomer, setSelectedCustomer] = useState(null);
@@ -86,74 +90,87 @@ const PendingOrder = ({ navigation, route }) => {
 
   const [showImage, setShowImage] = useState(false);
 
-  // --- DATA SYNC ---
-  useEffect(() => {
-    let unsubscribe;
-    const setupListener = async () => {
-      try {
-        const session = await getUserSession();
-        const uniquePhone = session?.phone;
-        if (!uniquePhone) {
-          setLoading(false);
-          return;
-        }
+  // --- DATA FETCHING STRATEGY ---
+  const fetchWithCacheStrategy = async (queryRef, forceServer = false) => {
+    try {
+      if (forceServer) throw new Error("Force Refresh");
+      const snapshot = await getDocsFromCache(queryRef);
+      if (snapshot.empty) throw new Error("Cache empty");
+      return snapshot;
+    } catch (e) {
+      return await getDocsFromServer(queryRef);
+    }
+  };
 
-        const app = getApp();
-        const db = getFirestore(app);
-        const ordersRef = collection(db, 'UsersData', uniquePhone, 'PlaceOrders');
-        // Optional: orderBy if strictly supported by index, else filter client side
-        const q = query(ordersRef);
-
-        unsubscribe = onSnapshot(q, (snapshot) => {
-          const grouped = {};
-
-          snapshot.docs.forEach(docSnapshot => {
-            const customerData = docSnapshot.data();
-            const customerId = docSnapshot.id;
-
-            if (customerData.orders && Array.isArray(customerData.orders)) {
-              const pendingOrders = customerData.orders.filter(
-                o => o.Status === 'pending' || o.Status === 'inprocess'
-              );
-
-              if (pendingOrders.length > 0) {
-                // Create a unique key to group by customer details
-                const key = `${customerData.phone}_${customerId}`;
-                grouped[key] = {
-                  id: customerId,
-                  ...customerData,
-                  orders: pendingOrders,
-                  // Store full orders array for updates/deletions logic
-                  allOrdersRef: customerData.orders
-                };
-              }
-            }
-          });
-
-          const orderList = Object.values(grouped);
-          setOrders(orderList);
-
-          if (!search.trim()) {
-            setFilteredOrders(orderList);
-          } else {
-            // Re-apply filter if search exists during update
-            applyFilter(search, orderList);
-          }
-          setLoading(false);
-        }, (error) => {
-          console.error("Snapshot Error:", error);
-          setLoading(false);
-        });
-
-      } catch (error) {
-        console.error('Error setting up listener:', error);
+  const fetchOrders = async (forceRefresh = false) => {
+    if (!forceRefresh) setLoading(true);
+    try {
+      const session = await getUserSession();
+      const uniquePhone = session?.phone;
+      if (!uniquePhone) {
         setLoading(false);
+        return;
       }
-    };
 
-    setupListener();
-    return () => unsubscribe && unsubscribe();
-  }, []);
+      const app = getApp();
+      const db = getFirestore(app);
+      const ordersRef = collection(db, 'UsersData', uniquePhone, 'PlaceOrders');
+      const q = query(ordersRef);
+
+      const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
+      const grouped = {};
+
+      snapshot.docs.forEach(docSnapshot => {
+        const customerData = docSnapshot.data();
+        const customerId = docSnapshot.id;
+
+        if (customerData.orders && Array.isArray(customerData.orders)) {
+          const pendingOrders = customerData.orders.filter(
+            o => o.Status === 'pending' || o.Status === 'inprocess'
+          );
+
+          if (pendingOrders.length > 0) {
+            // Create a unique key to group by customer details
+            const key = `${customerData.phone}_${customerId}`;
+            grouped[key] = {
+              id: customerId,
+              ...customerData,
+              orders: pendingOrders,
+              // Store full orders array for updates/deletions logic
+              allOrdersRef: customerData.orders
+            };
+          }
+        }
+      });
+
+      const orderList = Object.values(grouped);
+      setOrders(orderList);
+
+      // Apply filter immediately to ensure UI consistency
+      if (search.trim()) {
+        applyFilter(search, orderList);
+      } else {
+        setFilteredOrders(orderList);
+      }
+
+    } catch (error) {
+      console.error('Error fetching orders:', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchOrders();
+    }, [])
+  );
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    fetchOrders(true);
+  };
 
   // --- SEARCH FILTER ---
   const applyFilter = (text, dataList) => {
@@ -207,7 +224,6 @@ const PendingOrder = ({ navigation, route }) => {
       // Close options modal if open
       if (actionOrder) setActionOrder(null);
 
-      // UI Feedback handled by onSnapshot, just notify user
       Alert.alert("Success", `Order marked as ${newStatus}`);
 
       // Send Notification
@@ -221,6 +237,9 @@ const PendingOrder = ({ navigation, route }) => {
       // If it was the last order, close modal
       const remaining = updatedOrders.filter(o => o.Status === 'pending' || o.Status === 'inprocess');
       if (remaining.length === 0) setSelectedCustomer(null);
+
+      // Refresh data to reflect changes
+      fetchOrders(true);
 
     } catch (error) {
       console.error('Update Status Error:', error);
@@ -256,6 +275,10 @@ const PendingOrder = ({ navigation, route }) => {
 
       setShowDeleteModal(false);
       setOrderToDelete(null);
+
+      // Refresh data to reflect changes
+      fetchOrders(true);
+
     } catch (e) {
       console.error('Delete Error', e);
       Alert.alert('Error', 'Failed to delete order.');
@@ -357,6 +380,13 @@ const PendingOrder = ({ navigation, route }) => {
           renderItem={renderItem}
           keyExtractor={item => `${item.id}_${item.orders.length}`}
           contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+            />
+          }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={{ color: colors.subText }}>No pending orders found</Text>

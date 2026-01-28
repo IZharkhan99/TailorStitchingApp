@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
     View,
     Text,
@@ -14,7 +14,8 @@ import {
     FlatList,
     LayoutAnimation,
     UIManager,
-    Dimensions
+    Dimensions,
+    RefreshControl
 } from 'react-native';
 import {
     getFirestore,
@@ -22,10 +23,12 @@ import {
     addDoc,
     query,
     orderBy,
-    onSnapshot,
     doc,
     updateDoc,
-    deleteDoc
+    deleteDoc,
+    getDocsFromCache,
+    getDocsFromServer,
+    getDocs
 } from '@react-native-firebase/firestore';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import { getUserSession } from '../Components/getUserSession';
@@ -40,6 +43,7 @@ const { width } = Dimensions.get('window');
 export default function ReportProblem({ navigation }) {
     const [description, setDescription] = useState('');
     const [loading, setLoading] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const [reports, setReports] = useState([]);
     const [editingId, setEditingId] = useState(null);
     const [userPhone, setUserPhone] = useState(null);
@@ -70,40 +74,78 @@ export default function ReportProblem({ navigation }) {
         fab: '#007AFF',
     }), [isDark]);
 
-    // Fetch User Session and Reports
+    // Fetch User Session and Reports (Cache First Strategy)
     useEffect(() => {
-        let unsubscribe;
+        fetchReports();
+    }, []);
 
-        const init = async () => {
+    const fetchReports = async (isRefresh = false) => {
+        try {
             const session = await getUserSession();
             const phone = session?.phone;
 
             if (phone) {
                 setUserPhone(phone);
-                const db = getFirestore();
-                const q = query(
-                    collection(db, 'UsersData', phone, 'Reports'),
-                    orderBy('createdAt', 'desc')
-                );
-
-                unsubscribe = onSnapshot(q, (snapshot) => {
-                    const fetchedReports = snapshot.docs.map(doc => ({
-                        id: doc.id,
-                        ...doc.data()
-                    }));
-                    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                    setReports(fetchedReports);
-                }, (error) => {
-                    console.error("Error fetching reports:", error);
-                });
+            } else {
+                if (isRefresh) setRefreshing(false);
+                else setLoading(false);
+                return;
             }
-        };
 
-        init();
+            if (!isRefresh) setLoading(true);
 
-        return () => {
-            if (unsubscribe) unsubscribe();
-        };
+            const db = getFirestore();
+            const colRef = collection(db, 'UsersData', phone, 'Reports');
+            const q = query(colRef, orderBy('createdAt', 'desc'));
+
+            let snapshot;
+            if (isRefresh) {
+                // Force server fetch on pull-to-refresh
+                snapshot = await getDocsFromServer(q);
+            } else {
+                try {
+                    // 1. Attempt to read from cache first
+                    snapshot = await getDocsFromCache(q);
+                    if (snapshot.empty) {
+                        throw new Error('Cache empty');
+                    }
+                } catch (e) {
+                    // 2. Fallback to server
+                    console.log('Fetching reports from server...');
+                    snapshot = await getDocsFromServer(q);
+                }
+            }
+
+            const fetchedReports = snapshot.docs.map(doc => ({
+                id: doc.id,
+                ...doc.data()
+            }));
+
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+            setReports(fetchedReports);
+        } catch (error) {
+            console.error("Error fetching reports:", error);
+            // Final fallback
+            try {
+                const session = await getUserSession();
+                const db = getFirestore();
+                const q = query(collection(db, 'UsersData', session?.phone, 'Reports'), orderBy('createdAt', 'desc'));
+                const snapshot = await getDocs(q);
+                const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                setReports(data);
+            } catch (finalErr) {
+                console.error('Final fallback failed', finalErr);
+            }
+        } finally {
+            if (isRefresh) setRefreshing(false);
+            else setLoading(false);
+        }
+    };
+
+    const onRefresh = useCallback(() => {
+        setRefreshing(true);
+        fetchReports(true);
     }, []);
 
     const showAlert = (title, message, type = 'info') => {
@@ -145,6 +187,7 @@ export default function ReportProblem({ navigation }) {
         try {
             await deleteDoc(doc(db, 'UsersData', userPhone, 'Reports', pendingDeleteId));
             closeModal();
+            await fetchReports(); // Refresh list
         } catch (error) {
             console.error("Delete error:", error);
             closeModal();
@@ -185,6 +228,7 @@ export default function ReportProblem({ navigation }) {
                 });
             }
             closeForm();
+            await fetchReports(); // Refresh list
         } catch (error) {
             console.error('Feedback Error:', error);
             showAlert('Error', 'Could not submit feedback. Please try again.', 'error');
@@ -284,6 +328,14 @@ export default function ReportProblem({ navigation }) {
                 ListEmptyComponent={renderEmptyState}
                 contentContainerStyle={[styles.scrollContent, reports.length === 0 && { flex: 1 }]} // Ensure empty state centers
                 showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        tintColor={colors.primary}
+                        colors={[colors.primary]}
+                    />
+                }
             />
 
             {/* Floating Action Button */}

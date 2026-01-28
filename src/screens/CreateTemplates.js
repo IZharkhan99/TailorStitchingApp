@@ -14,7 +14,8 @@ import {
   StatusBar,
   Dimensions,
   KeyboardAvoidingView,
-  Platform
+  Platform,
+  RefreshControl
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -78,6 +79,7 @@ export default function CreateTemplates({ navigation }) {
   // State Management
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [isEditorVisible, setIsEditorVisible] = useState(false);
   const [isAddItemModalVisible, setIsAddItemModalVisible] = useState(false);
   const [isDeleteModalVisible, setIsDeleteModalVisible] = useState(false);
@@ -103,10 +105,10 @@ export default function CreateTemplates({ navigation }) {
     fetchTemplates();
   }, []);
 
-  // --- FIREBASE LOGIC: Cache-First Strategy ---
-  const fetchTemplates = async () => {
+  // --- FIREBASE LOGIC: Cache-First Strategy (with Refresh Support) ---
+  const fetchTemplates = async (isRefresh = false) => {
     try {
-      setLoading(true);
+      if (!isRefresh) setLoading(true);
       const session = await getUserSession();
       const userPhone = normalizePhone(session?.phone);
       if (!userPhone) throw new Error('Session invalid');
@@ -116,12 +118,18 @@ export default function CreateTemplates({ navigation }) {
       const colRef = collection(db, 'UsersData', userPhone, 'TemplatesData');
 
       let snapshot;
-      try {
-        snapshot = await getDocsFromCache(colRef);
-        if (snapshot.empty) throw new Error('Cache empty');
-      } catch (e) {
-        console.log('Fetching templates from server...');
+      if (isRefresh) {
+        // Force server fetch on pull-to-refresh
         snapshot = await getDocsFromServer(colRef);
+      } else {
+        // Cache-first strategy for initial load
+        try {
+          snapshot = await getDocsFromCache(colRef);
+          if (snapshot.empty) throw new Error('Cache empty');
+        } catch (e) {
+          console.log('Fetching templates from server...');
+          snapshot = await getDocsFromServer(colRef);
+        }
       }
 
       const data = snapshot.docs.map(doc => ({
@@ -132,9 +140,15 @@ export default function CreateTemplates({ navigation }) {
     } catch (error) {
       console.error('Error fetching templates:', error);
     } finally {
-      setLoading(false);
+      if (!isRefresh) setLoading(false);
+      else setRefreshing(false);
     }
   };
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchTemplates(true);
+  }, []);
 
   const saveTemplate = async () => {
     try {
@@ -208,28 +222,28 @@ export default function CreateTemplates({ navigation }) {
 
   const executeDelete = async () => {
     if (!deleteTarget) return;
-    
+
     try {
       if (deleteTarget.type === 'template') {
-         const session = await getUserSession();
-         const userPhone = normalizePhone(session?.phone);
-         const db = getFirestore();
-         const docRef = doc(db, 'UsersData', userPhone, 'TemplatesData', deleteTarget.data);
-         await deleteDoc(docRef);
-         fetchTemplates();
+        const session = await getUserSession();
+        const userPhone = normalizePhone(session?.phone);
+        const db = getFirestore();
+        const docRef = doc(db, 'UsersData', userPhone, 'TemplatesData', deleteTarget.data);
+        await deleteDoc(docRef);
+        fetchTemplates();
       } else if (deleteTarget.type === 'row') {
-         setMeasurementFields(prev => prev.filter((_, i) => i !== deleteTarget.index));
+        setMeasurementFields(prev => prev.filter((_, i) => i !== deleteTarget.index));
       } else if (deleteTarget.type === 'section' || deleteTarget.type === 'option') {
-         setStep2Items(prev => prev.filter((_, i) => i !== deleteTarget.index));
+        setStep2Items(prev => prev.filter((_, i) => i !== deleteTarget.index));
       }
       // Note: Immediate Firestore update for row/section deletes during edit was removed for simplicity/atomicity.
       // Users must hit "Update" to persist deletion of rows inside a template to save writes.
-      
+
       setIsDeleteModalVisible(false);
       setDeleteTarget(null);
     } catch (error) {
-       console.error("Delete error", error);
-       Alert.alert("Error", "Could not delete item.");
+      console.error("Delete error", error);
+      Alert.alert("Error", "Could not delete item.");
     }
   };
 
@@ -248,7 +262,7 @@ export default function CreateTemplates({ navigation }) {
       setDesignName(template.designName || template.name);
       setTemplateDocId(template.name);
       setIsUpdateMode(true);
-      
+
       // Map Measurements
       const mFields = (template.measurements || []).map(m => ({
         placeholder: m.fieldName || '',
@@ -262,12 +276,12 @@ export default function CreateTemplates({ navigation }) {
       (template.garmentFeatures || []).forEach(sec => {
         items.push({ type: 'section', label: sec.section });
         (sec.options || []).forEach((opt, idx) => {
-           items.push({
-             type: 'option',
-             label: opt.name,
-             key: `opt_${sec.section}_${idx}`,
-             image: iconList.find(icon => icon.name === opt.iconName) || iconList[0],
-           });
+          items.push({
+            type: 'option',
+            label: opt.name,
+            key: `opt_${sec.section}_${idx}`,
+            image: iconList.find(icon => icon.name === opt.iconName) || iconList[0],
+          });
         });
       });
       setStep2Items(items);
@@ -280,7 +294,7 @@ export default function CreateTemplates({ navigation }) {
       Alert.alert('Validation', 'Name is required');
       return;
     }
-    
+
     if (modalMode === 'step1') {
       setMeasurementFields(prev => [...prev, { placeholder: newItemName, image: selectedIcon }]);
     } else if (modalMode === 'step2section') {
@@ -299,8 +313,8 @@ export default function CreateTemplates({ navigation }) {
 
   // --- RENDER HELPERS ---
   const renderIconItem = ({ item }) => (
-    <TouchableOpacity 
-      onPress={() => setSelectedIcon(item)} 
+    <TouchableOpacity
+      onPress={() => setSelectedIcon(item)}
       style={[styles.iconItem, selectedIcon.name === item.name && { borderColor: colors.primary, borderWidth: 2 }]}
     >
       <AppIcons name={item.name} size={50} style={{ tintColor: colors.text }} />
@@ -311,7 +325,7 @@ export default function CreateTemplates({ navigation }) {
   const getGroupedFeatures = () => {
     const groups = [];
     let currentGroup = null;
-    
+
     step2Items.forEach((item, index) => {
       if (item.type === 'section') {
         if (currentGroup) groups.push(currentGroup);
@@ -331,18 +345,26 @@ export default function CreateTemplates({ navigation }) {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.background} />
-      
+
       {/* Template List */}
       <View style={styles.listContainer}>
         {loading ? (
-           <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 20 }} />
+          <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 20 }} />
         ) : (
           <FlatList
             data={templates}
             keyExtractor={item => item.name}
             contentContainerStyle={{ paddingBottom: 80 }}
             ListEmptyComponent={
-               <Text style={[styles.emptyText, { color: colors.subText }]}>No templates found. Create one!</Text>
+              <Text style={[styles.emptyText, { color: colors.subText }]}>No templates found. Create one!</Text>
+            }
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={colors.primary}
+                colors={[colors.primary]}
+              />
             }
             renderItem={({ item }) => (
               <TouchableOpacity
@@ -351,11 +373,11 @@ export default function CreateTemplates({ navigation }) {
                 onLongPress={() => promptDelete('template', item.name)}
               >
                 <View style={styles.cardIcon}>
-                   <Text style={{ fontSize: 24 }}>📄</Text>
+                  <Text style={{ fontSize: 24 }}>📄</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                    <Text style={[styles.cardTitle, { color: colors.text }]}>{item.name}</Text>
-                    <Text style={[styles.cardSubtitle, { color: colors.subText }]}>Tap to edit, Hold to delete</Text>
+                  <Text style={[styles.cardTitle, { color: colors.text }]}>{item.name}</Text>
+                  <Text style={[styles.cardSubtitle, { color: colors.subText }]}>Tap to edit, Hold to delete</Text>
                 </View>
                 <Text style={[styles.chevron, { color: colors.subText }]}>›</Text>
               </TouchableOpacity>
@@ -379,125 +401,125 @@ export default function CreateTemplates({ navigation }) {
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '90%' }]}>
             <View style={styles.dragIndicator} />
             <View style={styles.sheetHeader}>
-               <Text style={[styles.sheetTitle, { color: colors.text }]}>
-                  {isUpdateMode ? 'Edit Template' : 'New Template'}
-               </Text>
-               <TouchableOpacity onPress={() => setIsEditorVisible(false)}>
-                  <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
-               </TouchableOpacity>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                {isUpdateMode ? 'Edit Template' : 'New Template'}
+              </Text>
+              <TouchableOpacity onPress={() => setIsEditorVisible(false)}>
+                <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
+              </TouchableOpacity>
             </View>
 
             <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
-               {/* Name Input */}
-               <Text style={[styles.label, { color: colors.text }]}>Template Name</Text>
-               <TextInput
-                 style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
-                 placeholder="e.g. Kurta Pajama"
-                 placeholderTextColor={colors.placeholder}
-                 value={designName}
-                 onChangeText={setDesignName}
-                 editable={!isUpdateMode} // Lock name on edit to prevent ID duplication issues or complex rename logic
-               />
+              {/* Name Input */}
+              <Text style={[styles.label, { color: colors.text }]}>Template Name</Text>
+              <TextInput
+                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                placeholder="e.g. Kurta Pajama"
+                placeholderTextColor={colors.placeholder}
+                value={designName}
+                onChangeText={setDesignName}
+                editable={!isUpdateMode} // Lock name on edit to prevent ID duplication issues or complex rename logic
+              />
 
-               {/* Measurements Section */}
-               <TouchableOpacity 
-                 style={[styles.sectionHeader, { backgroundColor: colors.card, borderColor: colors.divider }]}
-                 onPress={() => setExpandMeasurements(!expandMeasurements)}
-               >
-                  <Text style={[styles.sectionTitle, { color: colors.text }]}>Measurements</Text>
-                  <Text style={{ color: colors.subText }}>{expandMeasurements ? '▲' : '▼'}</Text>
-               </TouchableOpacity>
-               
-               {expandMeasurements && (
-                 <View style={styles.sectionContent}>
-                    <View style={styles.gridContainer}>
-                      {measurementFields.map((field, idx) => (
-                        <TouchableOpacity 
-                           key={idx} 
-                           style={[styles.measureItem, { backgroundColor: colors.card, borderColor: colors.border }]} 
-                           onLongPress={() => promptDelete('row', null, idx)}
-                        >
-                           <AppIcons name={field.image?.name} size={50} style={{ tintColor: colors.text, marginBottom: 5 }} />
-                           <Text style={[styles.measureText, { color: colors.text }]} numberOfLines={1}>{field.placeholder}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                    <TouchableOpacity 
-                       style={[styles.addButton, { borderColor: colors.primary }]} 
-                       onPress={() => { setModalMode('step1'); setNewItemName(''); setIsAddItemModalVisible(true); }}
-                    >
-                       <Text style={[styles.addButtonText, { color: colors.primary }]}>+ Add Measurement</Text>
-                    </TouchableOpacity>
-                 </View>
-               )}
+              {/* Measurements Section */}
+              <TouchableOpacity
+                style={[styles.sectionHeader, { backgroundColor: colors.card, borderColor: colors.divider }]}
+                onPress={() => setExpandMeasurements(!expandMeasurements)}
+              >
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Measurements</Text>
+                <Text style={{ color: colors.subText }}>{expandMeasurements ? '▲' : '▼'}</Text>
+              </TouchableOpacity>
 
-               {/* Features Section */}
-               <TouchableOpacity 
-                 style={[styles.sectionHeader, { backgroundColor: colors.card, borderColor: colors.divider, marginTop: 16 }]}
-                 onPress={() => setExpandFeatures(!expandFeatures)}
-               >
-                  <Text style={[styles.sectionTitle, { color: colors.text }]}>Garment Features</Text>
-                  <Text style={{ color: colors.subText }}>{expandFeatures ? '▲' : '▼'}</Text>
-               </TouchableOpacity>
-
-               {expandFeatures && (
-                 <View style={styles.sectionContent}>
-                    {groupedFeatures.map((group, gIdx) => (
-                      <View key={`group_${gIdx}`} style={styles.featureGroup}>
-                         {/* Section Header */}
-                         <TouchableOpacity 
-                           onLongPress={() => promptDelete('section', null, group.index)}
-                           style={[styles.groupHeader, { backgroundColor: colors.highlightCard, borderLeftColor: colors.primary }]}
-                         >
-                            <Text style={[styles.groupTitle, { color: colors.text }]}>{group.label}</Text>
-                         </TouchableOpacity>
-
-                         {/* Horizontal Options */}
-                         <ScrollView 
-                           horizontal 
-                           showsHorizontalScrollIndicator={false} 
-                           contentContainerStyle={styles.optionsContainer}
-                         >
-                            {group.options.map((opt, oIdx) => (
-                              <TouchableOpacity
-                                key={`opt_${oIdx}`}
-                                onLongPress={() => promptDelete('option', null, opt.index)}
-                                style={[styles.optionCard, { backgroundColor: colors.card, borderColor: colors.border }]}
-                              >
-                                 <AppIcons name={opt.image?.name} size={50} style={{ tintColor: colors.text, marginBottom: 8 }} />
-                                 <Text style={[styles.optionText, { color: colors.text }]} numberOfLines={2}>
-                                   {opt.label}
-                                 </Text>
-                              </TouchableOpacity>
-                            ))}
-                            {group.options.length === 0 && (
-                               <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>No options</Text>
-                            )}
-                         </ScrollView>
-                      </View>
+              {expandMeasurements && (
+                <View style={styles.sectionContent}>
+                  <View style={styles.gridContainer}>
+                    {measurementFields.map((field, idx) => (
+                      <TouchableOpacity
+                        key={idx}
+                        style={[styles.measureItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+                        onLongPress={() => promptDelete('row', null, idx)}
+                      >
+                        <AppIcons name={field.image?.name} size={50} style={{ tintColor: colors.text, marginBottom: 5 }} />
+                        <Text style={[styles.measureText, { color: colors.text }]} numberOfLines={1}>{field.placeholder}</Text>
+                      </TouchableOpacity>
                     ))}
+                  </View>
+                  <TouchableOpacity
+                    style={[styles.addButton, { borderColor: colors.primary }]}
+                    onPress={() => { setModalMode('step1'); setNewItemName(''); setIsAddItemModalVisible(true); }}
+                  >
+                    <Text style={[styles.addButtonText, { color: colors.primary }]}>+ Add Measurement</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
-                    <View style={styles.buttonRow}>
-                        <TouchableOpacity 
-                          style={[styles.addButton, { flex: 1, marginRight: 8, borderColor: colors.primary }]} 
-                          onPress={() => { setModalMode('step2section'); setNewItemName(''); setIsAddItemModalVisible(true); }}
-                        >
-                           <Text style={[styles.addButtonText, { color: colors.primary }]}>+ Section</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity 
-                          style={[styles.addButton, { flex: 1, borderColor: colors.primary }]} 
-                          onPress={() => { setModalMode('step2option'); setNewItemName(''); setIsAddItemModalVisible(true); }}
-                        >
-                           <Text style={[styles.addButtonText, { color: colors.primary }]}>+ Option</Text>
-                        </TouchableOpacity>
+              {/* Features Section */}
+              <TouchableOpacity
+                style={[styles.sectionHeader, { backgroundColor: colors.card, borderColor: colors.divider, marginTop: 16 }]}
+                onPress={() => setExpandFeatures(!expandFeatures)}
+              >
+                <Text style={[styles.sectionTitle, { color: colors.text }]}>Garment Features</Text>
+                <Text style={{ color: colors.subText }}>{expandFeatures ? '▲' : '▼'}</Text>
+              </TouchableOpacity>
+
+              {expandFeatures && (
+                <View style={styles.sectionContent}>
+                  {groupedFeatures.map((group, gIdx) => (
+                    <View key={`group_${gIdx}`} style={styles.featureGroup}>
+                      {/* Section Header */}
+                      <TouchableOpacity
+                        onLongPress={() => promptDelete('section', null, group.index)}
+                        style={[styles.groupHeader, { backgroundColor: colors.highlightCard, borderLeftColor: colors.primary }]}
+                      >
+                        <Text style={[styles.groupTitle, { color: colors.text }]}>{group.label}</Text>
+                      </TouchableOpacity>
+
+                      {/* Horizontal Options */}
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.optionsContainer}
+                      >
+                        {group.options.map((opt, oIdx) => (
+                          <TouchableOpacity
+                            key={`opt_${oIdx}`}
+                            onLongPress={() => promptDelete('option', null, opt.index)}
+                            style={[styles.optionCard, { backgroundColor: colors.card, borderColor: colors.border }]}
+                          >
+                            <AppIcons name={opt.image?.name} size={50} style={{ tintColor: colors.text, marginBottom: 8 }} />
+                            <Text style={[styles.optionText, { color: colors.text }]} numberOfLines={2}>
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                        {group.options.length === 0 && (
+                          <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>No options</Text>
+                        )}
+                      </ScrollView>
                     </View>
-                 </View>
-               )}
+                  ))}
 
-               <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={saveTemplate}>
-                  <Text style={styles.primaryBtnText}>{isUpdateMode ? 'Update Template' : 'Save Template'}</Text>
-               </TouchableOpacity>
-               <View style={{ height: 40 }} />
+                  <View style={styles.buttonRow}>
+                    <TouchableOpacity
+                      style={[styles.addButton, { flex: 1, marginRight: 8, borderColor: colors.primary }]}
+                      onPress={() => { setModalMode('step2section'); setNewItemName(''); setIsAddItemModalVisible(true); }}
+                    >
+                      <Text style={[styles.addButtonText, { color: colors.primary }]}>+ Section</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.addButton, { flex: 1, borderColor: colors.primary }]}
+                      onPress={() => { setModalMode('step2option'); setNewItemName(''); setIsAddItemModalVisible(true); }}
+                    >
+                      <Text style={[styles.addButtonText, { color: colors.primary }]}>+ Option</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+
+              <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={saveTemplate}>
+                <Text style={styles.primaryBtnText}>{isUpdateMode ? 'Update Template' : 'Save Template'}</Text>
+              </TouchableOpacity>
+              <View style={{ height: 40 }} />
             </ScrollView>
           </View>
         </View>
@@ -525,16 +547,16 @@ export default function CreateTemplates({ navigation }) {
               value={newItemName}
               onChangeText={setNewItemName}
             />
-            
+
             {(modalMode === 'step1' || modalMode === 'step2option') && (
               <View style={{ height: 200, marginTop: 15 }}>
-                 <Text style={[styles.label, { color: colors.subText, marginBottom: 5 }]}>Select Icon</Text>
-                 <FlatList
-                    data={iconList}
-                    keyExtractor={(item, index) => index.toString()}
-                    renderItem={renderIconItem}
-                    numColumns={5}
-                 />
+                <Text style={[styles.label, { color: colors.subText, marginBottom: 5 }]}>Select Icon</Text>
+                <FlatList
+                  data={iconList}
+                  keyExtractor={(item, index) => index.toString()}
+                  renderItem={renderIconItem}
+                  numColumns={5}
+                />
               </View>
             )}
 
@@ -617,15 +639,15 @@ const styles = StyleSheet.create({
     shadowRadius: 4.65,
   },
   fabText: { fontSize: 30, color: '#fff', marginTop: -2 },
-  
+
   // --- NEW MODAL STYLES (Matched to Profile.js) ---
-  modalOverlay: { 
-    flex: 1, 
-    justifyContent: 'flex-end', 
-    backgroundColor: 'rgba(0,0,0,0.5)' 
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)'
   },
-  modalBackdrop: { 
-    flex: 1 
+  modalBackdrop: {
+    flex: 1
   },
   // Bottom Sheet Style
   bottomSheetContent: {
@@ -641,23 +663,23 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 10,
   },
-  dragIndicator: { 
-    width: 40, 
-    height: 4, 
-    backgroundColor: '#E5E7EB', 
-    borderRadius: 2, 
-    alignSelf: 'center', 
-    marginBottom: 20 
+  dragIndicator: {
+    width: 40,
+    height: 4,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 20
   },
-  sheetHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    marginBottom: 20 
+  sheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20
   },
-  sheetTitle: { 
-    fontSize: 20, 
-    fontWeight: '700' 
+  sheetTitle: {
+    fontSize: 20,
+    fontWeight: '700'
   },
   // Alert Style
   alertContent: {
@@ -675,40 +697,40 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 10,
   },
-  iconCircle: { 
-    width: 60, 
-    height: 60, 
-    borderRadius: 30, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    marginBottom: 16 
+  iconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16
   },
-  modalTitle: { 
-    fontSize: 20, 
-    fontWeight: '700', 
-    marginBottom: 8, 
-    textAlign: 'center' 
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 8,
+    textAlign: 'center'
   },
-  modalMessage: { 
-    fontSize: 15, 
-    textAlign: 'center', 
-    marginBottom: 24, 
-    lineHeight: 22, 
-    opacity: 0.8 
+  modalMessage: {
+    fontSize: 15,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 22,
+    opacity: 0.8
   },
-  modalActionRow: { 
-    flexDirection: 'row', 
-    width: '100%' 
+  modalActionRow: {
+    flexDirection: 'row',
+    width: '100%'
   },
-  modalButton: { 
-    paddingVertical: 12, 
-    borderRadius: 10, 
-    alignItems: 'center', 
-    justifyContent: 'center' 
+  modalButton: {
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
-  modalButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600' 
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: '600'
   },
   // ----------------------------------------------------
 
@@ -732,7 +754,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: 16, fontWeight: '600' },
   sectionContent: { marginTop: 10 },
-  
+
   // Grid & Items
   gridContainer: {
     flexDirection: 'row',
@@ -748,7 +770,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   measureText: { fontSize: 14, fontWeight: '500' },
-  
+
   // Updated Feature Styles
   featureGroup: {
     marginBottom: 16,
@@ -793,7 +815,7 @@ const styles = StyleSheet.create({
     margin: '1%',
     borderRadius: 8,
   },
-  
+
   // Buttons
   primaryButton: {
     marginTop: 30,

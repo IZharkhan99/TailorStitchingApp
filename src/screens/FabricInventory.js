@@ -16,7 +16,8 @@ import {
   StatusBar,
   Switch,
   KeyboardAvoidingView,
-  Platform
+  Platform,
+  RefreshControl
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -67,8 +68,9 @@ export default function FabricInventory({ navigation }) {
 
   const [fabrics, setFabrics] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
-  
+
   // Modal States
   const [showFormModal, setShowFormModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -93,27 +95,33 @@ export default function FabricInventory({ navigation }) {
   );
 
   /* ---------------- LOGIC: Cache First Strategy ---------------- */
-  const fetchFabrics = async () => {
+  const fetchFabrics = async (isRefresh = false) => {
     try {
       const session = await getUserSession();
       const phone = session?.phone;
       if (!phone) return;
 
-      setLoading(true);
+      if (!isRefresh) setLoading(true);
+
       const db = getFirestore();
       const colRef = collection(db, 'UsersData', phone, 'Fabrices');
 
       let snapshot;
-      try {
-        // 1. Attempt to read from cache first
-        snapshot = await getDocsFromCache(colRef);
-        if (snapshot.empty) {
-          throw new Error('Cache empty');
-        }
-      } catch (e) {
-        // 2. Fallback to server
-        console.log('Fetching fabrics from server...');
+      if (isRefresh) {
+        // Force server fetch on pull-to-refresh
         snapshot = await getDocsFromServer(colRef);
+      } else {
+        try {
+          // 1. Attempt to read from cache first
+          snapshot = await getDocsFromCache(colRef);
+          if (snapshot.empty) {
+            throw new Error('Cache empty');
+          }
+        } catch (e) {
+          // 2. Fallback to server
+          console.log('Fetching fabrics from server...');
+          snapshot = await getDocsFromServer(colRef);
+        }
       }
 
       const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
@@ -122,18 +130,24 @@ export default function FabricInventory({ navigation }) {
       console.error('Error fetching fabrics:', error);
       // Final fallback
       try {
-         const session = await getUserSession();
-         const db = getFirestore();
-         const snapshot = await getDocs(collection(db, 'UsersData', session?.phone, 'Fabrices'));
-         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-         setFabrics(data);
+        const session = await getUserSession();
+        const db = getFirestore();
+        const snapshot = await getDocs(collection(db, 'UsersData', session?.phone, 'Fabrices'));
+        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        setFabrics(data);
       } catch (finalErr) {
-         console.error('Final fallback failed', finalErr);
+        console.error('Final fallback failed', finalErr);
       }
     } finally {
-      setLoading(false);
+      if (isRefresh) setRefreshing(false);
+      else setLoading(false);
     }
   };
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchFabrics(true);
+  }, []);
 
   /* ---------------- Form Handling ---------------- */
   const resetForm = () => {
@@ -181,7 +195,7 @@ export default function FabricInventory({ navigation }) {
         selectionLimit: 5,
         quality: 0.8,
       });
-      
+
       if (result.assets && result.assets.length > 0) {
         setUploading(true);
         // In a real app, integrate uploadImageToSupabase here
@@ -235,7 +249,7 @@ export default function FabricInventory({ navigation }) {
       const phone = session?.phone;
       const db = getFirestore();
       await deleteDoc(doc(db, 'UsersData', phone, 'Fabrices', selectedFabric.id));
-      
+
       setShowDeleteModal(false);
       setSelectedFabric(null);
       fetchFabrics();
@@ -264,28 +278,28 @@ export default function FabricInventory({ navigation }) {
       style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}
     >
       <Image
-        source={item.images?.[0] ? { uri: item.images[0] } : require('../Resource/profile_fill.png')} 
+        source={item.images?.[0] ? { uri: item.images[0] } : require('../Resource/profile_fill.png')}
         style={[styles.cardImage, { backgroundColor: colors.highlightCard }]}
       />
-      
+
       <View style={styles.cardContent}>
         <View style={styles.cardHeader}>
-           <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>{item.brand}</Text>
-           {item.imported && <View style={styles.badge}><Text style={styles.badgeText}>Imp</Text></View>}
+          <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>{item.brand}</Text>
+          {item.imported && <View style={styles.badge}><Text style={styles.badgeText}>Imp</Text></View>}
         </View>
-        
+
         <Text style={[styles.cardSubtitle, { color: colors.subText }]} numberOfLines={1}>
           {item.type} • {item.color}
         </Text>
-        
+
         <View style={styles.priceRow}>
-           <Text style={[styles.priceText, { color: colors.primary }]}>Rs. {item.pricePerMeter}/m</Text>
-           <TouchableOpacity 
-              style={styles.deleteIconBtn} 
-              onPress={() => confirmDelete(item)}
-           >
-              <Text style={{ color: colors.danger, fontWeight: 'bold' }}>✕</Text>
-           </TouchableOpacity>
+          <Text style={[styles.priceText, { color: colors.primary }]}>Rs. {item.pricePerMeter}/m</Text>
+          <TouchableOpacity
+            style={styles.deleteIconBtn}
+            onPress={() => confirmDelete(item)}
+          >
+            <Text style={{ color: colors.danger, fontWeight: 'bold' }}>✕</Text>
+          </TouchableOpacity>
         </View>
       </View>
     </TouchableOpacity>
@@ -297,7 +311,7 @@ export default function FabricInventory({ navigation }) {
 
       {/* Header */}
       <View style={styles.headerContainer}>
-       
+
       </View>
 
       {/* Search Bar */}
@@ -323,6 +337,14 @@ export default function FabricInventory({ navigation }) {
           columnWrapperStyle={styles.listColumnWrapper}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
           ListEmptyComponent={
             <Text style={[styles.emptyText, { color: colors.subText }]}>No fabrics found.</Text>
           }
@@ -361,19 +383,19 @@ export default function FabricInventory({ navigation }) {
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
               {/* Image Uploader */}
               <ScrollView horizontal style={styles.imageScroll} showsHorizontalScrollIndicator={false}>
-                 <TouchableOpacity 
-                    style={[styles.uploadBox, { borderColor: colors.primary, backgroundColor: colors.highlightCard }]}
-                    onPress={pickImages}
-                 >
-                    {uploading ? (
-                       <ActivityIndicator color={colors.primary} />
-                    ) : (
-                       <Text style={{ fontSize: 24, color: colors.primary }}>+</Text>
-                    )}
-                 </TouchableOpacity>
-                 {form.images.map((img, idx) => (
-                    <Image key={idx} source={{ uri: img }} style={styles.previewImage} />
-                 ))}
+                <TouchableOpacity
+                  style={[styles.uploadBox, { borderColor: colors.primary, backgroundColor: colors.highlightCard }]}
+                  onPress={pickImages}
+                >
+                  {uploading ? (
+                    <ActivityIndicator color={colors.primary} />
+                  ) : (
+                    <Text style={{ fontSize: 24, color: colors.primary }}>+</Text>
+                  )}
+                </TouchableOpacity>
+                {form.images.map((img, idx) => (
+                  <Image key={idx} source={{ uri: img }} style={styles.previewImage} />
+                ))}
               </ScrollView>
 
               <Text style={[styles.label, { color: colors.text }]}>Brand Name</Text>
@@ -419,13 +441,13 @@ export default function FabricInventory({ navigation }) {
               />
 
               <View style={[styles.switchRow, { backgroundColor: colors.highlightCard }]}>
-                  <Text style={{ color: colors.text, fontWeight: '600' }}>Imported Fabric</Text>
-                  <Switch
-                    trackColor={{ false: '#767577', true: colors.primary }}
-                    thumbColor={'#f4f3f4'}
-                    onValueChange={() => setForm({ ...form, imported: !form.imported })}
-                    value={form.imported}
-                  />
+                <Text style={{ color: colors.text, fontWeight: '600' }}>Imported Fabric</Text>
+                <Switch
+                  trackColor={{ false: '#767577', true: colors.primary }}
+                  thumbColor={'#f4f3f4'}
+                  onValueChange={() => setForm({ ...form, imported: !form.imported })}
+                  value={form.imported}
+                />
               </View>
 
               <TouchableOpacity
@@ -455,7 +477,7 @@ export default function FabricInventory({ navigation }) {
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
               Are you sure you want to delete this fabric from your inventory?
             </Text>
-            
+
             <View style={styles.modalActionRow}>
               <TouchableOpacity
                 style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
@@ -585,15 +607,15 @@ const styles = StyleSheet.create({
     lineHeight: 34,
     marginTop: -2,
   },
-  
+
   // --- NEW MODAL STYLES (Matched to Reference) ---
-  modalOverlay: { 
-    flex: 1, 
-    justifyContent: 'flex-end', 
-    backgroundColor: 'rgba(0,0,0,0.5)' 
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)'
   },
-  modalBackdrop: { 
-    flex: 1 
+  modalBackdrop: {
+    flex: 1
   },
   // Bottom Sheet Style
   bottomSheetContent: {
@@ -609,23 +631,23 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 10,
   },
-  dragIndicator: { 
-    width: 40, 
-    height: 4, 
-    backgroundColor: '#E5E7EB', 
-    borderRadius: 2, 
-    alignSelf: 'center', 
-    marginBottom: 20 
+  dragIndicator: {
+    width: 40,
+    height: 4,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 20
   },
-  sheetHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    marginBottom: 20 
+  sheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20
   },
-  sheetTitle: { 
-    fontSize: 20, 
-    fontWeight: '700' 
+  sheetTitle: {
+    fontSize: 20,
+    fontWeight: '700'
   },
   // Alert Style
   alertContent: {
@@ -643,40 +665,40 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 10,
   },
-  iconCircle: { 
-    width: 60, 
-    height: 60, 
-    borderRadius: 30, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    marginBottom: 16 
+  iconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16
   },
-  modalTitle: { 
-    fontSize: 20, 
-    fontWeight: '700', 
-    marginBottom: 8, 
-    textAlign: 'center' 
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 8,
+    textAlign: 'center'
   },
-  modalMessage: { 
-    fontSize: 15, 
-    textAlign: 'center', 
-    marginBottom: 24, 
-    lineHeight: 22, 
-    opacity: 0.8 
+  modalMessage: {
+    fontSize: 15,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 22,
+    opacity: 0.8
   },
-  modalActionRow: { 
-    flexDirection: 'row', 
-    width: '100%' 
+  modalActionRow: {
+    flexDirection: 'row',
+    width: '100%'
   },
-  modalButton: { 
-    paddingVertical: 12, 
-    borderRadius: 10, 
-    alignItems: 'center', 
-    justifyContent: 'center' 
+  modalButton: {
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
-  modalButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600' 
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: '600'
   },
   // ----------------------------------------------------
 

@@ -15,6 +15,7 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  RefreshControl
 } from 'react-native';
 import { getApp } from '@react-native-firebase/app';
 import {
@@ -753,12 +754,19 @@ const Customer = ({ navigation }) => {
   const [filteredCustomers, setFilteredCustomers] = useState([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // Modal States
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const [showImage, setShowImage] = useState(false);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    setRefreshKey(prev => prev + 1);
+  }, []);
 
   // --- REAL-TIME DATA SYNC ---
   useEffect(() => {
@@ -770,6 +778,7 @@ const Customer = ({ navigation }) => {
         const uniquePhone = session?.phone;
         if (!uniquePhone) {
           setLoading(false);
+          setRefreshing(false);
           return;
         }
 
@@ -790,14 +799,17 @@ const Customer = ({ navigation }) => {
             setFilteredCustomers(customerList);
           }
           setLoading(false);
+          setRefreshing(false);
         }, (error) => {
           console.error('Snapshot Listener Error:', error);
           setLoading(false);
+          setRefreshing(false);
         });
 
       } catch (error) {
         console.error('Error setting up listener:', error);
         setLoading(false);
+        setRefreshing(false);
       }
     };
 
@@ -808,7 +820,7 @@ const Customer = ({ navigation }) => {
         unsubscribe();
       }
     };
-  }, []);
+  }, [refreshKey]);
 
   // --- SEARCH FILTER ---
   useEffect(() => {
@@ -966,6 +978,13 @@ const Customer = ({ navigation }) => {
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={5}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={colors.primary}
+            />
+          }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <Text style={[styles.emptyText, { color: colors.subText }]}>No customers found</Text>
@@ -1421,7 +1440,7 @@ const formStyles = StyleSheet.create({
   },
   modalOverlaySuccess: {
     flex: 1,
-    alignItems: 'center',   
+    alignItems: 'center',
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
   modalBackdrop: {

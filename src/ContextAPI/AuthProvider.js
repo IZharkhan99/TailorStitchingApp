@@ -1,7 +1,6 @@
-// ContextAPI/AuthProvider.js
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { getUserSession } from '../Components/getUserSession';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getUserSession } from '../Components/getUserSession';
 
 export const AuthContext = createContext();
 
@@ -17,11 +16,11 @@ export const AuthProvider = ({ children }) => {
     try {
       const session = await getUserSession();
       if (session?.phone && session?.role) {
-          setUser({ phone: session.phone, role: session.role });
-          console.log('✅ Valid session found. Auto-login user.');
+        setUser({ phone: session.phone, role: session.role });
+        console.log('✅ Valid session found. Auto-login user.');
       } else {
-        console.log('ℹ️ No session found');
         setUser(null);
+        console.log('ℹ️ No session found');
       }
     } catch (error) {
       console.error('Error loading session:', error);
@@ -33,6 +32,7 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (userData) => {
     setUser(userData);
+    await AsyncStorage.setItem('userSession', JSON.stringify(userData));
   };
 
   const logout = async () => {
