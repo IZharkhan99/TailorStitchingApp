@@ -230,7 +230,7 @@ const Notification = ({ navigation }) => {
         style={[
           styles.card,
           {
-            borderLeftColor: isUrgent ? 'red' : cardBackgroundColor, 
+            borderLeftColor: isUrgent ? 'red' : cardBackgroundColor,
             backgroundColor: cardBackgroundColor,
           },
         ]}

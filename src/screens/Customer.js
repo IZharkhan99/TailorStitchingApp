@@ -1108,7 +1108,7 @@ const Customer = ({ navigation }) => {
         transparent
         animationType="fade"
         onRequestClose={() => setDeleteTarget(null)}>
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalOverlay, { paddingLeft: 30 }]}>
           <View style={[styles.alertContent, { backgroundColor: colors.modalBg }]}>
             <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
               <Text style={{ fontSize: 32 }}>⚠️</Text>

@@ -80,7 +80,7 @@ const PendingOrder = ({ navigation, route }) => {
 
   // Modals
   const [selectedCustomer, setSelectedCustomer] = useState(null);
-  const [actionOrder, setActionOrder] = useState(null); // For the options modal
+  const [previewOrder, setPreviewOrder] = useState(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [orderToDelete, setOrderToDelete] = useState(null);
 
@@ -89,6 +89,7 @@ const PendingOrder = ({ navigation, route }) => {
   const [expandedOrders, setExpandedOrders] = useState({});
 
   const [showImage, setShowImage] = useState(false);
+  const [processingOrderId, setProcessingOrderId] = useState(null);
 
   // --- DATA FETCHING STRATEGY ---
   const fetchWithCacheStrategy = async (queryRef, forceServer = false) => {
@@ -206,6 +207,7 @@ const PendingOrder = ({ navigation, route }) => {
   // --- ACTIONS ---
 
   const handleCompleteOrder = async (orderId, newStatus) => {
+    setProcessingOrderId(orderId);
     try {
       const session = await getUserSession();
       const db = getFirestore();
@@ -221,9 +223,6 @@ const PendingOrder = ({ navigation, route }) => {
 
       await updateDoc(customerDocRef, { orders: updatedOrders });
 
-      // Close options modal if open
-      if (actionOrder) setActionOrder(null);
-
       Alert.alert("Success", `Order marked as ${newStatus}`);
 
       // Send Notification
@@ -234,25 +233,33 @@ const PendingOrder = ({ navigation, route }) => {
         { type: "message", senderName: "Tailor", senderPhone: uniquePhone }
       );
 
-      // If it was the last order, close modal
+      // Update local state immediately to reflect changes in UI
       const remaining = updatedOrders.filter(o => o.Status === 'pending' || o.Status === 'inprocess');
-      if (remaining.length === 0) setSelectedCustomer(null);
 
-      // Refresh data to reflect changes
+      if (remaining.length === 0) {
+        setSelectedCustomer(null);
+      } else {
+        setSelectedCustomer(prev => ({
+          ...prev,
+          orders: remaining,
+          allOrdersRef: updatedOrders
+        }));
+      }
+
+      // Refresh data to reflect changes globally
       fetchOrders(true);
 
     } catch (error) {
       console.error('Update Status Error:', error);
       Alert.alert("Error", "Failed to update status.");
+    } finally {
+      setProcessingOrderId(null);
     }
   };
 
-  const promptDeleteOrder = () => {
-    if (actionOrder) {
-      setOrderToDelete(actionOrder);
-      setActionOrder(null);
-      setShowDeleteModal(true);
-    }
+  const promptDeleteOrder = (order) => {
+    setOrderToDelete(order);
+    setShowDeleteModal(true);
   };
 
   const performDeleteOrder = async () => {
@@ -271,6 +278,12 @@ const PendingOrder = ({ navigation, route }) => {
         setSelectedCustomer(null);
       } else {
         await updateDoc(customerDocRef, { orders: newOrders });
+        // Update local state immediately
+        setSelectedCustomer(prev => ({
+          ...prev,
+          orders: prev.orders.filter(o => o.id !== orderToDelete.id),
+          allOrdersRef: newOrders
+        }));
       }
 
       setShowDeleteModal(false);
@@ -286,17 +299,15 @@ const PendingOrder = ({ navigation, route }) => {
     }
   };
 
-  const handleUpdateNavigation = () => {
-    if (!actionOrder) return;
+  const handleUpdateNavigation = (order) => {
     const orderDetails = {
       name: selectedCustomer.name,
       phone: selectedCustomer.phone,
       address: selectedCustomer.address,
       image: selectedCustomer.image,
-      order: actionOrder,
+      order: order,
     };
 
-    setActionOrder(null);
     setSelectedCustomer(null);
 
     navigation.navigate('Main', {
@@ -433,6 +444,9 @@ const PendingOrder = ({ navigation, route }) => {
                 {/* Orders List */}
                 {selectedCustomer.orders.map((order, idx) => {
                   const isExpanded = expandedOrders[order.id];
+                  const status = order.Status ? order.Status.toLowerCase() : 'pending';
+                  const isPending = status === 'pending';
+
                   return (
                     <View
                       key={idx}
@@ -524,21 +538,47 @@ const PendingOrder = ({ navigation, route }) => {
                             </View>
                           )}
 
-                          {/* Actions Row */}
-                          <View style={styles.actionRow}>
-                            <TouchableOpacity
-                              style={[styles.primaryAction, { backgroundColor: colors.primary }]}
-                              onPress={() => handleCompleteOrder(order.id, 'InProcess')}
-                            >
-                              <Text style={styles.btnTextWhite}>Print / Process</Text>
-                            </TouchableOpacity>
+                          {/* NEW ACTION ROW - Grid Layout */}
+                          <View style={[styles.actionContainer, { borderTopColor: colors.border }]}>
+                            <View style={styles.actionGrid}>
+                              <TouchableOpacity
+                                style={[styles.gridActionBtn, { backgroundColor: colors.highlight }]}
+                                onPress={() => setPreviewOrder(order)}
+                              >
+                                <AppIcons name="eye" size={18} color={colors.primary} />
+                                <Text style={[styles.gridActionText, { color: colors.primary }]}>Preview</Text>
+                              </TouchableOpacity>
 
-                            <TouchableOpacity
-                              style={[styles.iconAction, { backgroundColor: colors.primary }]}
-                              onPress={() => setActionOrder(order)}
-                            >
-                              <Text style={{ color: '#FFF', fontWeight: 'bold' }}>•••</Text>
-                            </TouchableOpacity>
+                              <TouchableOpacity
+                                style={[styles.gridActionBtn, { backgroundColor: colors.highlight }]}
+                                onPress={() => handleUpdateNavigation(order)}
+                              >
+                                <AppIcons name="create" size={18} color={colors.primary} />
+                                <Text style={[styles.gridActionText, { color: colors.primary }]}>Edit</Text>
+                              </TouchableOpacity>
+
+                              <TouchableOpacity
+                                style={[styles.gridActionBtn, { backgroundColor: isDark ? '#3E1818' : '#FFF0F0' }]}
+                                onPress={() => promptDeleteOrder(order)}
+                              >
+                                <Image source={icons.trash} style={{ width: 18, height: 18, tintColor: colors.danger }} />
+                                <Text style={[styles.gridActionText, { color: colors.danger }]}>Delete</Text>
+                              </TouchableOpacity>
+
+                              <TouchableOpacity
+                                style={[styles.gridActionBtn, { backgroundColor: isPending ? colors.primary : colors.success }]}
+                                onPress={() => handleCompleteOrder(order.id, isPending ? 'inprocess' : 'complete')}
+                                disabled={processingOrderId === order.id}
+                              >
+                                {processingOrderId === order.id ? (
+                                  <ActivityIndicator size="small" color="#FFF" />
+                                ) : (
+                                  <Text style={[styles.gridActionText, { color: '#FFF' }]}>
+                                    {isPending ? 'inprocess' : 'complete'}
+                                  </Text>
+                                )}
+                              </TouchableOpacity>
+                            </View>
                           </View>
                         </View>
                       )}
@@ -551,37 +591,77 @@ const PendingOrder = ({ navigation, route }) => {
         </View>
       </Modal>
 
-      {/* --- OPTIONS MODAL (Bottom Sheet) --- */}
+      {/* --- PREVIEW MODAL --- */}
       <Modal
-        visible={!!actionOrder}
+        visible={!!previewOrder}
         transparent
         animationType="slide"
-        onRequestClose={() => setActionOrder(null)}
+        onRequestClose={() => setPreviewOrder(null)}
       >
         <View style={styles.modalOverlay}>
-          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setActionOrder(null)} activeOpacity={1} />
-          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
+          <TouchableOpacity style={styles.modalBackdrop} onPress={() => setPreviewOrder(null)} activeOpacity={1} />
+          <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '90%' }]}>
             <View style={styles.dragIndicator} />
             <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Order Options</Text>
-              <TouchableOpacity onPress={() => setActionOrder(null)}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Order Preview</Text>
+              <TouchableOpacity onPress={() => setPreviewOrder(null)}>
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            <View style={{ paddingBottom: 20 }}>
-              <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={() => handleCompleteOrder(actionOrder.id, 'Complete')}>
-                <Text style={[styles.actionSheetText, { color: colors.success }]}>Mark as Completed</Text>
-              </TouchableOpacity>
+            {previewOrder && (
+              <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
+                <View style={[styles.orderCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                  <Text style={[styles.designType, { color: colors.text, marginBottom: 8 }]}>{previewOrder.design?.designType || 'Custom Design'}</Text>
+                  <Text style={[styles.orderDetailText, { color: colors.subText }]}>Cloth: <Text style={{ color: colors.text }}>{previewOrder.clothType}</Text></Text>
+                  <Text style={[styles.orderDetailText, { color: colors.subText }]}>Date: <Text style={{ color: colors.text }}>{previewOrder.orderAt}</Text></Text>
+                  {previewOrder.additionalInstructions ? (
+                    <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>Note: {previewOrder.additionalInstructions}</Text>
+                  ) : null}
+                </View>
 
-              <TouchableOpacity style={[styles.actionSheetRow, { borderBottomColor: colors.divider }]} onPress={handleUpdateNavigation}>
-                <Text style={[styles.actionSheetText, { color: colors.primary }]}>Edit Order</Text>
-              </TouchableOpacity>
+                {/* Measurements */}
+                <View style={styles.measurementsContainer}>
+                  <Text style={[styles.sectionTitle, { color: colors.primary }]}>Measurements</Text>
+                  <View style={styles.measurementGrid}>
+                    {previewOrder.design?.measurements?.map((m, i) => (
+                      <View key={i} style={[styles.measurementBox, { backgroundColor: colors.card }]}>
+                        <View style={styles.mIconContainer}>
+                          <AppIcons name={m.iconName || 'no'} size={50} style={styles.mIcon} />
+                          <Text style={[styles.mLabel, { color: colors.subText }]} numberOfLines={1}>{m.fieldName}</Text>
+                        </View>
+                        <View style={[styles.mValueRow, { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)' }]}>
+                          <Text style={[styles.mValueMain, { color: colors.text }]}>{m.x || '00'}</Text>
+                          {(m.y || m.z) && (
+                            <View style={styles.mValueStack}>
+                              <Text style={[styles.mValueSmall, { color: colors.text }]}>{m.y || '-'}</Text>
+                              <View style={[styles.mValueDivider, { backgroundColor: colors.subText }]} />
+                              <Text style={[styles.mValueSmall, { color: colors.text }]}>{m.z || '-'}</Text>
+                            </View>
+                          )}
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                </View>
 
-              <TouchableOpacity style={[styles.actionSheetRow, { borderBottomWidth: 0 }]} onPress={promptDeleteOrder}>
-                <Text style={[styles.actionSheetText, { color: colors.danger }]}>Delete Order</Text>
-              </TouchableOpacity>
-            </View>
+                {/* Garments */}
+                <View style={[styles.garmentContainer, { marginTop: 20 }]}>
+                  <Text style={[styles.sectionTitle, { color: colors.primary }]}>Garment Features</Text>
+                  {previewOrder.design?.garmentFeatures?.map((f, i) => (
+                    <View key={i} style={[styles.featureRow, { borderBottomColor: colors.divider }]}>
+                      <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>{f.section}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        {f.option?.iconName ? (
+                          <AppIcons name={f.option.iconName} size={50} style={{ marginRight: 8 }} />
+                        ) : null}
+                        <Text style={{ color: colors.subText, fontSize: 13 }}>{f.option?.name || 'N/A'}</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </ScrollView>
+            )}
           </View>
         </View>
       </Modal>
@@ -743,18 +823,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600'
   },
-  // Action Sheet Rows
-  actionSheetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-  },
-  actionSheetText: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginLeft: 12,
-  },
 
   // Customer Summary in Modal
   customerSummary: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 10, borderWidth: 1, marginBottom: 16 },
@@ -812,20 +880,31 @@ const styles = StyleSheet.create({
     height: '100%'
   },
   mValueMain: { fontSize: 20, fontWeight: 'bold' },
-  mValueStack: { flexDirection: 'column', marginLeft: 6, justifyContent: 'center', alignItems: 'center' },
+  mValueStack: {
+    flexDirection: 'column', marginLeft: 6,
+    justifyContent: 'center', alignItems: 'center'
+  },
   mValueSmall: { fontSize: 11, lineHeight: 12, fontWeight: '600' },
   mValueDivider: { width: 14, height: 1, marginVertical: 2 },
 
   // Garment & Toggle
-  toggleBtn: { marginTop: 12, paddingVertical: 8, borderTopWidth: 1, alignItems: 'center' },
+  toggleBtn: { marginTop: 12, paddingVertical: 8, borderTopWidth: 1, },
   garmentContainer: { marginTop: 4, paddingHorizontal: 4 },
   featureRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 0.5 },
 
   // Actions
-  actionRow: { flexDirection: 'row', gap: 8, marginTop: 16 },
-  primaryAction: { flex: 1, padding: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  iconAction: { width: 48, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  btnTextWhite: { color: '#FFF', fontWeight: 'bold', fontSize: 14 },
+  actionContainer: { marginTop: 16, paddingTop: 16, borderTopWidth: 1 },
+  actionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 },
+  gridActionBtn: {
+    width: '48%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 10,
+    gap: 6
+  },
+  gridActionText: { fontSize: 14, fontWeight: '600' },
 });
 
 export default PendingOrder;
