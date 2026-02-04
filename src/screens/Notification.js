@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, TextInput, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, TextInput, Image, Dimensions } from 'react-native';
 import firestore from '@react-native-firebase/firestore';
 import { getUserSession } from '../Components/getUserSession';
 import formatDateTime from '../Components/formateDateTime';
 import { useIsFocused } from '@react-navigation/native';
 import SendPushNotification from '../Components/SendPushNotification';
 import { useTheme } from '../ContextAPI/ThemeProvider';
+import normalizePhone from '../Components/normalizePhone';
 
 const Notification = ({ navigation }) => {
   const { theme } = useTheme();
@@ -13,17 +14,20 @@ const Notification = ({ navigation }) => {
 
   // Dynamic colors based on theme
   const colors = {
-    background: isDark ? '#121212' : '#f8fcff',
+    background: isDark ? '#121212' : '#F4F6F8',
     card: isDark ? '#1E1E1E' : '#ffffff',
-    text: isDark ? '#ffffff' : '#222222',
-    subText: isDark ? '#bbbbbb' : '#777777',
-    highlightCard: isDark ? '#1A2A3A' : '#E0F7FF',
-    modalBg: isDark ? '#1E1E1E' : '#ffffff',
-    inputBg: isDark ? '#2C2C2C' : '#F5F5F5',
-    placeholder: isDark ? '#888888' : 'gray',
-    border: isDark ? '#333333' : '#cccccc',
-    divider: isDark ? '#333333' : '#eee',
-    iconTint: '#1e90ff',
+    text: isDark ? '#ffffff' : '#2D3748',
+    subText: isDark ? '#A0AEC0' : '#718096',
+    highlightCard: isDark ? '#2D3748' : '#EBF8FF', // Light tint for unread
+    modalBg: isDark ? '#2D2D2D' : '#ffffff',
+    inputBg: isDark ? '#404040' : '#F7FAFC',
+    placeholder: isDark ? '#888888' : '#A0AEC0',
+    border: isDark ? '#4A5568' : '#E2E8F0',
+    divider: isDark ? '#4A5568' : '#EDF2F7',
+    primary: '#3182CE',
+    success: '#38A169',
+    danger: '#E53E3E',
+    shadow: isDark ? '#000' : '#CBD5E0',
   };
 
   const [notifications, setNotifications] = useState([]);
@@ -33,7 +37,7 @@ const Notification = ({ navigation }) => {
 
   const isFocused = useIsFocused();
 
-  // 🔄 Fetch notifications from Firestore (latest first)
+  // 🔄 Fetch notifications from Firestore (latest first) and enrich with Customer data
   const fetchNotifications = async () => {
     try {
       const session = await getUserSession();
@@ -47,12 +51,46 @@ const Notification = ({ navigation }) => {
         .orderBy('createdAt', 'desc')
         .get();
 
-      const data = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data(),
+      // Filter out message types, keep only orders
+      const rawData = snapshot.docs
+        .map(doc => ({
+          id: doc.id,
+          ...doc.data(),
+        }))
+        .filter(item => item.type !== 'message');
+
+      // Enrich notifications with up-to-date customer image and name
+      const enrichedData = await Promise.all(rawData.map(async (item) => {
+        const order = item.data?.orderDetails || item.orderDetails || {};
+        const phone = order.phone;
+
+        if (phone) {
+          try {
+            const formattedPhone = normalizePhone(phone);
+            const customerDoc = await firestore()
+              .collection('UsersData')
+              .doc(tailorPhone)
+              .collection('Customers')
+              .doc(formattedPhone)
+              .get();
+
+            if (customerDoc.exists) {
+              const cData = customerDoc.data();
+              return {
+                ...item,
+                customerName: cData.name,
+                customerImage: cData.image,
+              };
+            }
+          } catch (e) {
+            console.log('Error fetching customer details for notification:', e);
+          }
+        }
+        return item;
       }));
-      setNotifications(data);
-      console.log('📬 Notifications loaded:', data.length);
+
+      setNotifications(enrichedData);
+      console.log('📬 Notifications loaded (Orders only):', enrichedData.length);
     } catch (error) {
       console.error('❌ Error fetching notifications:', error);
     }
@@ -120,7 +158,7 @@ const Notification = ({ navigation }) => {
       );
 
       // Delete notification after accepting
-      await deleteNotification(item.id, false);
+      //await deleteNotification(item.id, false);
 
       // Send confirmation push
       SendPushNotification(
@@ -146,14 +184,14 @@ const Notification = ({ navigation }) => {
     const order = item.data?.orderDetails || item.orderDetails;
     console.log("item fabricId:", order?.fabricId);
 
-    // If fabricId is null, show modal to calculate fabric
+   
     if (!order?.fabricId) {
       // If fabricId exists, proceed to accept
       await processAcceptOrder(item);
     } else {
-      setPendingOrder(item);
-      setFabricCalculation(''); // Reset input
-      setFabricModalVisible(true);
+      //setPendingOrder(item);
+      //setFabricCalculation(''); // Reset input
+      //setFabricModalVisible(true);
     }
   };
 
@@ -210,135 +248,120 @@ const Notification = ({ navigation }) => {
     }
   };
 
-  // ✅ Mark message notification as read
-  const handleMessagePress = async (item) => {
-    try {
-      const session = await getUserSession();
-      const tailorPhone = session?.phone;
-      if (!tailorPhone) return;
-
-      // Mark as read in Firestore
-      await firestore()
-        .collection('UsersData')
-        .doc(tailorPhone)
-        .collection('Notifications')
-        .doc(item.id)
-        .update({ read: true });
-
-      // Update local UI
-      setNotifications(prev =>
-        prev.map(n => n.id === item.id ? { ...n, read: true } : n)
-      );
-
-      // Navigate to chat
-      navigation.navigate('ChatListScreen', {
-        receiverPhone: item.senderPhone,
-        receiverName: item.senderName,
-      });
-    } catch (error) {
-      console.error('❌ Error marking message as read:', error);
-    }
-  };
-
-  // 🧱 Render each notification card
+  // 🧱 Render each notification card (Order Only)
   const renderItem = ({ item }) => {
     const order = item.data?.orderDetails || item.orderDetails || {};
-    const type = item?.type || 'order';
-    const isMessage = type === 'message';
     const isUrgent = order.orderTypeTop === 'urgent';
     const cardBackgroundColor = item.read ? colors.card : colors.highlightCard;
-    console.log("---------", order);
+    
+    // Use fetched customer data if available, otherwise fallback to notification data
+    const displayName = item.customerName || 'Customer';
+    const displayImage = item.customerImage;
 
     return (
-      <TouchableOpacity
-        activeOpacity={0.8}
-        onPress={() => {
-          if (isMessage) {
-            handleMessagePress(item);
-          }
-        }}
+      <View
         style={[
-          styles.card,
+          styles.cardContainer,
           {
-            borderLeftColor: isUrgent ? 'red' : cardBackgroundColor,
             backgroundColor: cardBackgroundColor,
+            borderColor: colors.border,
+            borderLeftColor: isUrgent ? colors.danger : (item.read ? colors.border : colors.primary),
+            borderLeftWidth: isUrgent ? 4 : (item.read ? 1 : 4),
           },
         ]}
       >
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.title, { color: colors.text }]}>
-            {isMessage
-              ? `💬 New message from ${item.senderName || 'Customer'}`
-              : `🧵 New Order from ${order.name || 'Customer'}`}
-          </Text>
+        <View style={styles.cardHeader}>
+          {/* Avatar */}
+          <View style={styles.avatarContainer}>
+             <Image
+              source={displayImage ? { uri: displayImage } : require('../Resource/profile.png')}
+              style={styles.avatar}
+            />
+          </View>
 
-          <Text style={[styles.detail, { color: colors.subText }]}>
-            📞 {isMessage ? item.senderPhone : order.phone}
-          </Text>
+          {/* Content */}
+          <View style={styles.cardContent}>
+            <View style={styles.titleRow}>
+              <Text style={[styles.title, { color: colors.text }]}>
+                {displayName}
+              </Text>
+              <Text style={[styles.time, { color: colors.subText }]}>{formatDateTime(item.createdAt)}</Text>
+            </View>
 
-          {!isMessage ? (
-            <>
-              <Text style={[styles.detail, { color: colors.subText }]}>
-                👕 {order.clothType || 'N/A'} | 🎨 {order.clothColor || 'N/A'}
-              </Text>
-              <Text style={[styles.detail, { color: colors.subText }]}>
-                🏠 {order.address || 'N/A'}
-              </Text>
-            </>
-          ) : (
-            <Text style={[styles.detail, { color: colors.subText }]} numberOfLines={1}>
-              💭 {order.messageText || 'New message received.'}
+            <Text style={[styles.subTitle, { color: colors.primary }]}>
+               {`New Order ${isUrgent ? '• URGENT ⚡' : ''}`}
             </Text>
-          )}
-          <Text style={[styles.time, { color: colors.placeholder }]}>{formatDateTime(item.createdAt)}</Text>
+
+            <Text style={[styles.detailText, { color: colors.subText }]}>
+              📞 {order.phone}
+            </Text>
+
+            <View style={styles.orderDetailContainer}>
+                 <Text style={[styles.detailText, { color: colors.text }]}>
+                  🧵 {order.clothType || 'N/A'} • 🎨 {order.clothColor || 'N/A'}
+                </Text>
+                <Text style={[styles.detailText, { color: colors.subText, marginTop: 2 }]} numberOfLines={1}>
+                  📍 {order.address || 'No address provided'}
+                </Text>
+            </View>
+          </View>
         </View>
 
-        {!isMessage && (
-          <View style={styles.actions}>
-            <TouchableOpacity
-              style={[styles.smallButton, styles.acceptBtn]}
-              onPress={() => handleAccept(item)}
-            >
-              <Text style={styles.btnText}>Accept</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.smallButton, styles.denyBtn]}
+        {/* Action Buttons for Orders */}
+        <View style={[styles.actionRow, { borderTopColor: colors.divider }]}>
+             <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: colors.danger + '15' }]} // 15 is hex alpha (~8%)
               onPress={() => handleDeny(item)}
             >
-              <Text style={styles.btnText}>Deny</Text>
+              <Text style={[styles.actionText, { color: colors.danger }]}>Deny</Text>
             </TouchableOpacity>
-          </View>
-        )}
-      </TouchableOpacity>
+            
+            <View style={{width: 10}} />
+
+            <TouchableOpacity
+              style={[styles.actionButton, { backgroundColor: colors.success + '15' }]}
+              onPress={() => handleAccept(item)}
+            >
+              <Text style={[styles.actionText, { color: colors.success }]}>Accept</Text>
+            </TouchableOpacity>
+        </View>
+      </View>
     );
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {notifications.length === 0 ? (
-        <Text style={[styles.emptyText, { color: colors.subText }]}>No notifications yet 📭</Text>
+        <View style={styles.emptyContainer}>
+          <Image source={require('../Resource/profile.png')} style={[styles.emptyImage, { tintColor: colors.subText }]} />
+          <Text style={[styles.emptyText, { color: colors.subText }]}>No new notifications</Text>
+          <Text style={[styles.emptySubText, { color: colors.placeholder }]}>You're all caught up!</Text>
+        </View>
       ) : (
         <FlatList
           data={notifications}
           keyExtractor={item => item.id}
           renderItem={renderItem}
+          contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
         />
       )}
 
       {/* Fabric Calculation Modal */}
       <Modal
-        animationType="slide"
+        animationType="fade"
         transparent={true}
         visible={fabricModalVisible}
         onRequestClose={() => setFabricModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Fabric Calculation</Text>
+          <View style={[styles.modalCard, { backgroundColor: colors.modalBg }]}>
+            <View style={styles.modalHeader}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>Fabric Calculation</Text>
+            </View>
+            
             <Text style={[styles.modalSubtitle, { color: colors.subText }]}>
-              Please calculate and enter the fabric required for this order.
+              Enter the amount of fabric required for this order (e.g., in meters).
             </Text>
 
             <TextInput
@@ -346,25 +369,26 @@ const Notification = ({ navigation }) => {
                 styles.input,
                 { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }
               ]}
-              placeholder="e.g. 4 meters"
+              placeholder="e.g. 4.5 meters"
               placeholderTextColor={colors.placeholder}
               value={fabricCalculation}
               onChangeText={setFabricCalculation}
+              autoFocus
             />
 
-            <View style={styles.modalActions}>
+            <View style={styles.modalFooter}>
               <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: colors.border }]}
+                style={[styles.modalBtn, styles.modalBtnCancel, { borderColor: colors.border }]}
                 onPress={() => setFabricModalVisible(false)}
               >
-                <Text style={{ color: colors.text }}>Cancel</Text>
+                <Text style={[styles.modalBtnText, { color: colors.subText }]}>Cancel</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: '#28A745' }]}
+                style={[styles.modalBtn, styles.modalBtnConfirm, { backgroundColor: colors.success }]}
                 onPress={handleConfirmFabric}
               >
-                <Text style={{ color: '#FFF', fontWeight: 'bold' }}>Accept Order</Text>
+                <Text style={[styles.modalBtnText, { color: '#FFF' }]}>Confirm & Accept</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -377,71 +401,156 @@ const Notification = ({ navigation }) => {
 export default Notification;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 8 },
-  emptyText: { textAlign: 'center', marginTop: 40, fontSize: 15 },
-  card: {
-    borderRadius: 10,
-    marginVertical: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    elevation: 2,
+  container: { flex: 1 },
+  listContent: { padding: 16, paddingBottom: 40 },
+  
+  // Empty State
+  emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', marginTop: -50 },
+  emptyImage: { width: 80, height: 80, marginBottom: 16, opacity: 0.5 },
+  emptyText: { fontSize: 18, fontWeight: 'bold' },
+  emptySubText: { fontSize: 14, marginTop: 5 },
+
+  // Card Styles
+  cardContainer: {
+    borderRadius: 12,
+    marginBottom: 16,
+    padding: 16,
+    borderWidth: 1,
+    // Shadow for iOS
     shadowColor: '#000',
-    shadowOpacity: 0.1,
     shadowOffset: { width: 0, height: 2 },
-    borderLeftWidth: 4,
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    // Elevation for Android
+    elevation: 2,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+  },
+  avatarContainer: {
+    marginRight: 14,
+  },
+  avatar: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#eee',
+  },
+  cardContent: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  titleRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-  },
-  title: { fontWeight: 'bold', fontSize: 14 },
-  detail: { fontSize: 12, marginTop: 2 },
-  time: { fontSize: 11, marginTop: 3 },
-  actions: { flexDirection: 'column', justifyContent: 'center', marginLeft: 8 },
-  smallButton: {
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: 6,
-    marginVertical: 3,
     alignItems: 'center',
+    marginBottom: 2,
   },
-  acceptBtn: { backgroundColor: '#28A745' },
-  denyBtn: { backgroundColor: '#DC3545' },
-  btnText: { color: '#FFF', fontWeight: 'bold', fontSize: 11 },
+  title: {
+    fontSize: 16,
+    fontWeight: '700',
+    flex: 1,
+    marginRight: 8,
+  },
+  time: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  subTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginBottom: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  detailText: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  orderDetailContainer: {
+    marginTop: 6,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(0,0,0,0.05)',
+  },
+
+  // Action Buttons
+  actionRow: {
+    flexDirection: 'row',
+    marginTop: 16,
+    paddingTop: 12,
+    borderTopWidth: 1,
+  },
+  actionButton: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionText: {
+    fontWeight: '700',
+    fontSize: 14,
+  },
+
   // Modal Styles
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  modalContent: {
-    width: '85%',
     padding: 20,
-    borderRadius: 10,
-    elevation: 5,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 340,
+    borderRadius: 16,
+    padding: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 10,
+  },
+  modalHeader: {
+      marginBottom: 8,
   },
   modalTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: 'bold',
-    marginBottom: 8,
   },
   modalSubtitle: {
     fontSize: 14,
-    marginBottom: 15,
+    marginBottom: 20,
+    lineHeight: 20,
   },
   input: {
     borderWidth: 1,
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 20,
+    borderRadius: 10,
+    padding: 14,
+    fontSize: 16,
+    marginBottom: 24,
   },
-  modalActions: {
+  modalFooter: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    justifyContent: 'space-between',
   },
-  modalButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 15,
-    borderRadius: 5,
-    marginLeft: 10,
+  modalBtn: {
+    flex: 0.48,
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalBtnCancel: {
+    borderWidth: 1,
+    backgroundColor: 'transparent',
+  },
+  modalBtnConfirm: {
+    // bg handled inline
+  },
+  modalBtnText: {
+    fontWeight: '600',
+    fontSize: 15,
   },
 });
