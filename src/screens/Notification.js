@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, TextInput, Image } from 'react-native';
 import firestore from '@react-native-firebase/firestore';
 import { getUserSession } from '../Components/getUserSession';
 import formatDateTime from '../Components/formateDateTime';
@@ -11,7 +11,7 @@ const Notification = ({ navigation }) => {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
 
-  // Dynamic colors based on theme (from Style Reference)
+  // Dynamic colors based on theme
   const colors = {
     background: isDark ? '#121212' : '#f8fcff',
     card: isDark ? '#1E1E1E' : '#ffffff',
@@ -19,7 +19,7 @@ const Notification = ({ navigation }) => {
     subText: isDark ? '#bbbbbb' : '#777777',
     highlightCard: isDark ? '#1A2A3A' : '#E0F7FF',
     modalBg: isDark ? '#1E1E1E' : '#ffffff',
-    inputBg: isDark ? '#2C2C2C' : '#ffffff',
+    inputBg: isDark ? '#2C2C2C' : '#F5F5F5',
     placeholder: isDark ? '#888888' : 'gray',
     border: isDark ? '#333333' : '#cccccc',
     divider: isDark ? '#333333' : '#eee',
@@ -27,6 +27,10 @@ const Notification = ({ navigation }) => {
   };
 
   const [notifications, setNotifications] = useState([]);
+  const [fabricModalVisible, setFabricModalVisible] = useState(false);
+  const [pendingOrder, setPendingOrder] = useState(null);
+  const [fabricCalculation, setFabricCalculation] = useState('');
+
   const isFocused = useIsFocused();
 
   // 🔄 Fetch notifications from Firestore (latest first)
@@ -47,7 +51,6 @@ const Notification = ({ navigation }) => {
         id: doc.id,
         ...doc.data(),
       }));
-      console.log("---------", JSON.stringify(data));
       setNotifications(data);
       console.log('📬 Notifications loaded:', data.length);
     } catch (error) {
@@ -59,14 +62,15 @@ const Notification = ({ navigation }) => {
     fetchNotifications();
   }, [isFocused]);
 
-  // ✅ Accept order
-  const handleAccept = async (item) => {
+  // Logic to process the acceptance after checks
+  const processAcceptOrder = async (item, fabricData = null) => {
     try {
       const session = await getUserSession();
       const tailorPhone = session?.phone;
       if (!tailorPhone) return;
 
-      const order = item.orderDetails;
+      // Handle both structure possibilities safely
+      const order = item.data?.orderDetails || item.orderDetails;
 
       const orderItem = {
         id: order.uniqueId,
@@ -87,6 +91,8 @@ const Notification = ({ navigation }) => {
           Paid: 0,
           unPaid: 0,
         },
+        // Store calculated fabric if provided
+        ...(fabricData ? { fabricCalculation: fabricData } : {}),
       };
 
       const db = firestore();
@@ -123,8 +129,8 @@ const Notification = ({ navigation }) => {
         "Your order has been accepted!",
         {
           type: "message",
-          senderName: item.orderDetails?.name,
-          senderPhone: item.orderDetails?.phone,
+          senderName: order?.name,
+          senderPhone: order?.phone,
         }
       );
 
@@ -135,10 +141,35 @@ const Notification = ({ navigation }) => {
     }
   };
 
+  // ✅ Handle Accept Press
+  const handleAccept = async (item) => {
+    const order = item.data?.orderDetails || item.orderDetails;
+    console.log("item fabricId:", order?.fabricId);
+
+    // If fabricId is null, show modal to calculate fabric
+    if (!order?.fabricId) {
+      // If fabricId exists, proceed to accept
+      await processAcceptOrder(item);
+    } else {
+      setPendingOrder(item);
+      setFabricCalculation(''); // Reset input
+      setFabricModalVisible(true);
+    }
+  };
+
+  // ✅ Confirm Fabric Calculation from Modal
+  const handleConfirmFabric = async () => {
+    if (pendingOrder) {
+      setFabricModalVisible(false);
+      await processAcceptOrder(pendingOrder, fabricCalculation);
+      setPendingOrder(null);
+    }
+  };
+
   // 🔴 Deny Order
   const handleDeny = async (item) => {
     try {
-      const order = item.orderDetails;
+      const order = item.data?.orderDetails || item.orderDetails;
       await deleteNotification(item.id, false);
 
       SendPushNotification(
@@ -147,8 +178,8 @@ const Notification = ({ navigation }) => {
         "Unfortunately, your order has been denied.",
         {
           type: "message",
-          senderName: item.orderDetails?.name,
-          senderPhone: item.orderDetails?.phone,
+          senderName: order?.name,
+          senderPhone: order?.phone,
         }
       );
 
@@ -211,13 +242,12 @@ const Notification = ({ navigation }) => {
 
   // 🧱 Render each notification card
   const renderItem = ({ item }) => {
-    const order = item.orderDetails || {};
+    const order = item.data?.orderDetails || item.orderDetails || {};
     const type = item?.type || 'order';
     const isMessage = type === 'message';
     const isUrgent = order.orderTypeTop === 'urgent';
-
-    // Determine card background: if read -> card color, if unread -> highlight color
     const cardBackgroundColor = item.read ? colors.card : colors.highlightCard;
+    console.log("---------", order);
 
     return (
       <TouchableOpacity
@@ -260,7 +290,6 @@ const Notification = ({ navigation }) => {
               💭 {order.messageText || 'New message received.'}
             </Text>
           )}
-
           <Text style={[styles.time, { color: colors.placeholder }]}>{formatDateTime(item.createdAt)}</Text>
         </View>
 
@@ -297,6 +326,50 @@ const Notification = ({ navigation }) => {
           showsVerticalScrollIndicator={false}
         />
       )}
+
+      {/* Fabric Calculation Modal */}
+      <Modal
+        animationType="slide"
+        transparent={true}
+        visible={fabricModalVisible}
+        onRequestClose={() => setFabricModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { backgroundColor: colors.modalBg }]}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Fabric Calculation</Text>
+            <Text style={[styles.modalSubtitle, { color: colors.subText }]}>
+              Please calculate and enter the fabric required for this order.
+            </Text>
+
+            <TextInput
+              style={[
+                styles.input,
+                { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }
+              ]}
+              placeholder="e.g. 4 meters"
+              placeholderTextColor={colors.placeholder}
+              value={fabricCalculation}
+              onChangeText={setFabricCalculation}
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.border }]}
+                onPress={() => setFabricModalVisible(false)}
+              >
+                <Text style={{ color: colors.text }}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: '#28A745' }]}
+                onPress={handleConfirmFabric}
+              >
+                <Text style={{ color: '#FFF', fontWeight: 'bold' }}>Accept Order</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -333,4 +406,42 @@ const styles = StyleSheet.create({
   acceptBtn: { backgroundColor: '#28A745' },
   denyBtn: { backgroundColor: '#DC3545' },
   btnText: { color: '#FFF', fontWeight: 'bold', fontSize: 11 },
+  // Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContent: {
+    width: '85%',
+    padding: 20,
+    borderRadius: 10,
+    elevation: 5,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 8,
+  },
+  modalSubtitle: {
+    fontSize: 14,
+    marginBottom: 15,
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 20,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  modalButton: {
+    paddingVertical: 10,
+    paddingHorizontal: 15,
+    borderRadius: 5,
+    marginLeft: 10,
+  },
 });

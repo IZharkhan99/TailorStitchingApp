@@ -406,19 +406,31 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
 
       const session = await getUserSession();
       const tailorPhone = session?.phone;
-      const formattedPhone = normalizePhone(phone);
       const app = getApp();
       const db = getFirestore(app);
 
-      // Check Customer's existing design
-      const designRef = doc(db, 'UsersData', tailorPhone, 'Customers', formattedPhone, 'Designs', designName);
-      const designSnap = await getDocSmart(designRef);
-
       let dataToLoad = null;
+      let isExistingData = false;
 
-      if (designSnap.exists()) {
-        dataToLoad = designSnap.data();
-      } else {
+      // Only attempt to fetch existing customer design if a phone number is provided
+      if (phone && phone.trim()) {
+        try {
+          const formattedPhone = normalizePhone(phone);
+          // Check Customer's existing design
+          const designRef = doc(db, 'UsersData', tailorPhone, 'Customers', formattedPhone, 'Designs', designName);
+          const designSnap = await getDocSmart(designRef);
+
+          if (designSnap.exists()) {
+            dataToLoad = designSnap.data();
+            isExistingData = true;
+          }
+        } catch (err) {
+          // Fallback if phone normalization fails or other error occurs, use template instead
+          Logger.info('Skipping server fetch for existing design', err);
+        }
+      }
+
+      if (!dataToLoad) {
         // Fallback to Template
         const foundTemplate = designTypeData.find(t => t.name === designName);
         if (foundTemplate) dataToLoad = foundTemplate;
@@ -426,8 +438,8 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
 
       if (dataToLoad) {
         setDesignTypeName(designName);
-        setupMeasurements(dataToLoad.measurements || [], !!designSnap.exists());
-        setupGarmentFeatures(dataToLoad.garmentFeatures || [], !!designSnap.exists());
+        setupMeasurements(dataToLoad.measurements || [], isExistingData);
+        setupGarmentFeatures(dataToLoad.garmentFeatures || [], isExistingData);
       } else {
         showFeedback('Not Found', 'Design template not found.', 'error');
       }

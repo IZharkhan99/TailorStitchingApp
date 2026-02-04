@@ -37,7 +37,7 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 
 // Enable LayoutAnimation for Android
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-    UIManager.setLayoutAnimationEnabledExperimental(true);
+  UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
 const { width } = Dimensions.get('window');
@@ -145,7 +145,7 @@ const ShopExpenses = () => {
 
       const snapshot = await ExpenseService.fetchExpenses(session.phone);
       const data = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-      
+
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setExpenses(data);
     } catch (error) {
@@ -372,14 +372,14 @@ const ShopExpenses = () => {
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={styles.modalOverlay}
         >
-          <TouchableOpacity 
-            style={styles.modalBackdrop} 
-            onPress={() => setFormVisible(false)} 
-            activeOpacity={1} 
+          <TouchableOpacity
+            style={styles.modalBackdrop}
+            onPress={() => setFormVisible(false)}
+            activeOpacity={1}
           />
           <View style={[styles.formModalContent, { backgroundColor: colors.modalBg }]}>
             <View style={styles.dragIndicator} />
-            
+
             <View style={styles.formHeader}>
               <Text style={[styles.formTitle, { color: colors.text }]}>
                 {editingId ? 'Edit Expense' : 'New Expense'}
@@ -525,19 +525,19 @@ const styles = StyleSheet.create({
   emptySubText: { fontSize: 14, textAlign: 'center' },
 
   // FAB
-  fab: { 
-    position: 'absolute', 
-    bottom: 30, 
-    right: 24, 
-    width: 56, 
-    height: 56, 
-    borderRadius: 28, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    elevation: 6, 
-    shadowOffset: { width: 0, height: 4 }, 
-    shadowOpacity: 0.3, 
-    shadowRadius: 8 
+  fab: {
+    position: 'absolute',
+    bottom: 30,
+    right: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8
   },
 
   // Cards

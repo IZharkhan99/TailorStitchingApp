@@ -89,6 +89,10 @@ export default function ProfileScreen({ navigation }) {
   const isDark = theme === 'dark';
   const { logout } = useAuth();
 
+  // Language State
+  const [isUrdu, setIsUrdu] = useState(false);
+  const toggleLanguage = () => setIsUrdu(previousState => !previousState);
+
   // Modernized Color Palette
   const colors = {
     background: isDark ? '#121212' : '#F2F6F9',
@@ -467,6 +471,21 @@ export default function ProfileScreen({ navigation }) {
               <Switch
                 value={isDark}
                 onValueChange={toggleTheme}
+                trackColor={{ false: '#D1D1D6', true: colors.primary }}
+                thumbColor={'#fff'}
+                ios_backgroundColor="#D1D1D6"
+              />
+            }
+          />
+          <View style={[styles.separator, { backgroundColor: colors.divider }]} />
+          <SettingItem
+            icon={isUrdu ? '🇵🇰' : '🇺🇸'}
+            title={isUrdu ? 'Urdu' : 'English'}
+            onPress={toggleLanguage}
+            rightElement={
+              <Switch
+                value={isUrdu}
+                onValueChange={toggleLanguage}
                 trackColor={{ false: '#D1D1D6', true: colors.primary }}
                 thumbColor={'#fff'}
                 ios_backgroundColor="#D1D1D6"
@@ -871,13 +890,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   // --- NEW MODAL STYLES (Matched to ReportProblem.js) ---
-  modalOverlay: { 
-    flex: 1, 
-    justifyContent: 'flex-end', 
-    backgroundColor: 'rgba(0,0,0,0.5)' 
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)'
   },
-  modalBackdrop: { 
-    flex: 1 
+  modalBackdrop: {
+    flex: 1
   },
   // Bottom Sheet Style (for Forms/Lists)
   bottomSheetContent: {
@@ -893,23 +912,23 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 10,
   },
-  dragIndicator: { 
-    width: 40, 
-    height: 4, 
-    backgroundColor: '#E5E7EB', 
-    borderRadius: 2, 
-    alignSelf: 'center', 
-    marginBottom: 20 
+  dragIndicator: {
+    width: 40,
+    height: 4,
+    backgroundColor: '#E5E7EB',
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 20
   },
-  sheetHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    marginBottom: 20 
+  sheetHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20
   },
-  sheetTitle: { 
-    fontSize: 20, 
-    fontWeight: '700' 
+  sheetTitle: {
+    fontSize: 20,
+    fontWeight: '700'
   },
   // Alert Style (for Confirmations)
   alertContent: {
@@ -927,40 +946,40 @@ const styles = StyleSheet.create({
     shadowRadius: 20,
     elevation: 10,
   },
-  iconCircle: { 
-    width: 60, 
-    height: 60, 
-    borderRadius: 30, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    marginBottom: 16 
+  iconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16
   },
-  modalTitle: { 
-    fontSize: 20, 
-    fontWeight: '700', 
-    marginBottom: 8, 
-    textAlign: 'center' 
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 8,
+    textAlign: 'center'
   },
-  modalMessage: { 
-    fontSize: 15, 
-    textAlign: 'center', 
-    marginBottom: 24, 
-    lineHeight: 22, 
-    opacity: 0.8 
+  modalMessage: {
+    fontSize: 15,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 22,
+    opacity: 0.8
   },
-  modalActionRow: { 
-    flexDirection: 'row', 
-    width: '100%' 
+  modalActionRow: {
+    flexDirection: 'row',
+    width: '100%'
   },
-  modalButton: { 
-    paddingVertical: 12, 
-    borderRadius: 10, 
-    alignItems: 'center', 
-    justifyContent: 'center' 
+  modalButton: {
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
-  modalButtonText: { 
-    fontSize: 16, 
-    fontWeight: '600' 
+  modalButtonText: {
+    fontSize: 16,
+    fontWeight: '600'
   },
   // ----------------------------------------------------
 
