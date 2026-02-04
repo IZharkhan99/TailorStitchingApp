@@ -1,10 +1,10 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { 
-  View, 
-  Image, 
-  TouchableOpacity, 
-  Text, 
+import {
+  View,
+  Image,
+  TouchableOpacity,
+  Text,
   StyleSheet,
   Animated,
   Platform,
@@ -23,7 +23,7 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 const Tab = createBottomTabNavigator();
 
 const TabNavigator = ({ navigation }) => {
-  const { theme, toggleTheme } = useTheme();
+  const { theme } = useTheme();
   const isDark = theme === 'dark';
 
   // Dynamic colors based on theme
@@ -40,11 +40,11 @@ const TabNavigator = ({ navigation }) => {
     placeholder: isDark ? '#888888' : 'gray',
     border: isDark ? '#333333' : '#cccccc',
     divider: isDark ? '#333333' : '#F0F2F5',
-    activeTint: '#007bff', 
+    activeTint: '#007bff',
   };
 
   const [unreadCount, setUnreadCount] = useState(0);
-  const [notificationCount, setNotificationCount] = useState(3);
+  const [notificationCount, setNotificationCount] = useState(0);
   const chatScaleAnim = useRef(new Animated.Value(1)).current;
   const notiScaleAnim = useRef(new Animated.Value(1)).current;
 
@@ -144,16 +144,16 @@ const TabNavigator = ({ navigation }) => {
         style={styles.headerIconButton}
         activeOpacity={0.6}
       >
-        <Animated.View 
+        <Animated.View
           style={[
             styles.headerIconCircle,
-            { 
+            {
               transform: [{ scale: chatScaleAnim }],
               backgroundColor: colors.iconBg
             }
           ]}
         >
-          <AppIcons name="chat2" style={[styles.headerIcon, { tintColor: colors.headerIcon }]} />          
+          <AppIcons name="chat2" style={[styles.headerIcon, { tintColor: colors.headerIcon }]} />
           {renderBadge(unreadCount)}
         </Animated.View>
       </TouchableOpacity>
@@ -163,10 +163,10 @@ const TabNavigator = ({ navigation }) => {
         style={styles.headerIconButton}
         activeOpacity={0.6}
       >
-        <Animated.View 
+        <Animated.View
           style={[
             styles.headerIconCircle,
-            { 
+            {
               transform: [{ scale: notiScaleAnim }],
               backgroundColor: colors.iconBg
             }
@@ -202,30 +202,32 @@ const TabNavigator = ({ navigation }) => {
 
     return (
       <View style={styles.tabIconContainer}>
-        <Animated.View 
+        <Animated.View
           style={[
             styles.tabIconWrapper,
             focused && { backgroundColor: colors.highlightCard },
             {
               transform: [
                 { scale: scaleValue },
-                { translateY: bounceValue.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0, -3]
-                })}
+                {
+                  translateY: bounceValue.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -3]
+                  })
+                }
               ]
             }
           ]}
         >
-          <AppIcons 
-            name={name} 
+          <AppIcons
+            name={name}
             style={[
-              customStyle || styles.tabIcon, 
+              customStyle || styles.tabIcon,
               { tintColor: color }
-            ]} 
+            ]}
           />
         </Animated.View>
-        
+
       </View>
     );
   };
@@ -274,7 +276,7 @@ const TabNavigator = ({ navigation }) => {
 
     return (
       <View style={styles.addButtonContainer}>
-        <Animated.View 
+        <Animated.View
           style={[
             styles.addButton,
             focused && styles.addButtonActive,
@@ -287,9 +289,9 @@ const TabNavigator = ({ navigation }) => {
             }
           ]}
         >
-          <AppIcons 
-            name="add" 
-            style={[styles.addIcon, { tintColor: '#FFFFFF' }]} 
+          <AppIcons
+            name="add"
+            style={[styles.addIcon, { tintColor: '#FFFFFF' }]}
           />
         </Animated.View>
       </View>
@@ -379,7 +381,7 @@ const TabNavigator = ({ navigation }) => {
 
 const styles = StyleSheet.create({
   // Tab Bar Styles - Ultra Modern
-  tabBar: { 
+  tabBar: {
     position: 'absolute',
     height: Platform.OS === 'ios' ? 88 : 68,
     paddingBottom: Platform.OS === 'ios' ? 28 : 12,
@@ -394,8 +396,8 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
   },
-  tabBarLabel: { 
-    fontSize: 11, 
+  tabBarLabel: {
+    fontSize: 11,
     fontWeight: '700',
     marginTop: 6,
     letterSpacing: 0.3,
@@ -416,9 +418,9 @@ const styles = StyleSheet.create({
   tabIconWrapperActive: {
     backgroundColor: '#E8F5FE',
   },
-  tabIcon: { 
-    width: 28, 
-    height: 28, 
+  tabIcon: {
+    width: 28,
+    height: 28,
     resizeMode: 'contain',
   },
   activeIndicatorDot: {
@@ -474,13 +476,13 @@ const styles = StyleSheet.create({
     color: '#14171A',
     letterSpacing: 0.3,
   },
-  headerRightContainer: { 
-    flexDirection: 'row', 
+  headerRightContainer: {
+    flexDirection: 'row',
     alignItems: 'center',
     marginRight: 12,
     gap: 8,
   },
-  headerIconButton: { 
+  headerIconButton: {
     position: 'relative',
   },
   headerIconCircle: {
@@ -492,9 +494,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     position: 'relative',
   },
-  headerIcon: { 
-    width: 22, 
-    height: 22, 
+  headerIcon: {
+    width: 22,
+    height: 22,
     resizeMode: 'contain',
     tintColor: '#14171A',
   },
@@ -512,9 +514,9 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
     borderColor: '#FFFFFF',
   },
-  badgeText: { 
-    color: '#FFFFFF', 
-    fontSize: 10, 
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
     fontWeight: '800',
   },
 });

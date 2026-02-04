@@ -28,6 +28,7 @@ import {
   getDocsFromCache,
   getDocsFromServer,
   serverTimestamp,
+  addDoc,
 } from 'firebase/firestore';
 import { db } from '../Firebase/FirebaseConfig';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
@@ -365,10 +366,25 @@ export default function TailorsScreen() {
     };
 
     try {
-      // NOTE: Actual firestore write can happen here.
-      // const orderRef = collection(db, 'Orders'); 
-      // await addDoc(orderRef, orderData);
+      // 2. Save Notification to Firestore
+      await addDoc(
+        collection(db, 'UsersData', selectedTailor.Phone, 'Notifications'),
+        {
+          title: 'New Order 👔',
+          body: 'You have received a new order',
+          type: 'order',
+          data: {
+            orderId: uniqueID,
+            customerPhone: customer?.phone,
+            orderDetails: orderData, // Saved full order data here
+          },
+          read: false,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+        }
+      );
 
+      // 3. Send Push Notification
       await SendPushNotification(
         selectedTailor.Phone,
         "Tailor Stitching App 👔",

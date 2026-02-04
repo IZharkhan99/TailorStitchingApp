@@ -130,16 +130,22 @@ const ChatScreen = ({ route }) => {
 
     try {
       const userSnap = await getDoc(doc(db, 'UsersData', session.phone));
-      const userData = userSnap.data();
+      const userData = userSnap.exists() ? userSnap.data() : {};
+
+      // Use session.phone as the reliable sender ID.
+      // Fallback to userData fields or defaults for name/avatar.
+      const senderPhone = session.phone;
+      const senderName = userData.Name || userData.name || session.name || 'User';
+      const senderAvatar = userData.Image || userData.image || '';
 
       if (editingMessage) {
         await setDoc(doc(db, 'Chats', chatId, 'messages', editingMessage.id), { text: textToSend, edited: true }, { merge: true });
         setEditingMessage(null);
       } else {
         const message = {
-          sender: userData.Phone,
-          senderName: userData.Name,
-          senderAvatar: userData.Image,
+          sender: senderPhone,
+          senderName: senderName,
+          senderAvatar: senderAvatar,
           receiver: receiverPhone,
           text: textToSend,
           timestamp: serverTimestamp(),
@@ -154,10 +160,10 @@ const ChatScreen = ({ route }) => {
       await setDoc(doc(db, 'Chats', chatId), {
         users: [session.phone, receiverPhone],
         lastMessage: textToSend,
-        lastSenderName: userData.Name,
+        lastSenderName: senderName,
         lastTimestamp: serverTimestamp(),
         userDetails: {
-          [session.phone]: { name: userData.Name, avatar: userData.Image },
+          [session.phone]: { name: senderName, avatar: senderAvatar },
           [receiverPhone]: { name: receiverName, avatar: receiverImage },
         },
       }, { merge: true });
@@ -166,24 +172,32 @@ const ChatScreen = ({ route }) => {
         receiverPhone,
         'Tailor Stitching App 👔',
         `You have a new message!`,
-        { type: 'message', senderPhone: session.phone, senderName: userData.Name }
+        { type: 'message', senderPhone: session.phone, senderName: senderName }
       );
     } catch (err) {
       console.error('Failed to send message:', err);
+      Alert.alert('Error', 'Failed to send message.');
     }
   };
 
   const handleLongPress = item => {
     if (item.deleted) return;
-    Alert.alert('Options', 'Choose an action', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Edit', onPress: () => { setInput(item.text); setEditingMessage(item); } },
-      {
+
+    const isMe = item.sender === session?.phone;
+    const options = [{ text: 'Cancel', style: 'cancel' }];
+
+    if (isMe) {
+      options.push({ text: 'Edit', onPress: () => { setInput(item.text); setEditingMessage(item); } });
+      options.push({
         text: 'Delete', onPress: async () => {
           await setDoc(doc(db, 'Chats', chatId, 'messages', item.id), { text: 'This message was deleted', deleted: true }, { merge: true });
         }
-      },
-    ]);
+      });
+    }
+
+    if (options.length > 1) {
+      Alert.alert('Options', 'Choose an action', options);
+    }
   };
 
   const renderItem = ({ item }) => {

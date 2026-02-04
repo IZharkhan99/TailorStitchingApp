@@ -152,7 +152,7 @@ const OtpVerification = ({ navigation, route }) => {
         });
 
         await login({ phone: UsersInfo.Phone, role: UsersInfo.Role });
-        Alert.alert('Success', 'Password updated successfully!');
+        //Alert.alert('Success', 'Password updated successfully!');
       }
       else if (UsersInfo.Mode === 'register') {
         //     // Calculate Expiration Date (2 months from now)
@@ -214,7 +214,7 @@ const OtpVerification = ({ navigation, route }) => {
         });
 
         await login({ phone: userDoc.Phone, role: userDoc.Role });
-        Alert.alert('Success', 'Registration completed!');
+        //Alert.alert('Success', 'Registration completed!');
       }
       else {
         Alert.alert('Error', 'Invalid mode provided.');

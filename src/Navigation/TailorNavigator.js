@@ -17,7 +17,7 @@ import ReportProblem from '../screens/ReportProblem';
 const Stack = createStackNavigator();
 
 export default function TailorNavigator() {
-  const { theme, toggleTheme } = useTheme();
+  const { theme } = useTheme();
   const isDark = theme === 'dark';
 
   // Dynamic colors based on theme

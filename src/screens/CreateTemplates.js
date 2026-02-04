@@ -37,21 +37,36 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 
 const { width } = Dimensions.get('window');
 
-// Static Data
-const iconList = [
-  { name: 'no' }, { name: 'ben' }, { name: 'chest' }, { name: 'col' },
-  { name: 'cuff' }, { name: 'dsp' }, { name: 'fp' }, { name: 'hben' },
-  { name: 'hem' }, { name: 'lo' }, { name: 'len' }, { name: 'loos' },
-  { name: 'neck' }, { name: 'pat' }, { name: 'rd' }, { name: 'shal' },
-  { name: 'shp' }, { name: 'sh' }, { name: 'srs' }, { name: 'ss' },
-  { name: 'sp' }, { name: 'slv' }, { name: 'sd' }, { name: 'i1' },
-  { name: 'i2' }, { name: 'i3' }, { name: 'i4' }, { name: 'i5' },
-  { name: 'i6' }, { name: 'i7' }, { name: 'i8' }, { name: 'i9' },
-  { name: 'i10' }, { name: 'i11' }, { name: 'i12' }, { name: 'i13' },
-  { name: 'i14' }, { name: 'i15' }, { name: 'i16' }, { name: 'i17' },
-  { name: 'i18' }, { name: 'i19' }, { name: 'i20' }, { name: 'i21' },
-  { name: 'i22' }, { name: 'i23' },
-];
+// Static Data - Categorized Icons
+const iconCategories = {
+  'Male Shalwar & Kammez': [
+    { name: 'no' }, { name: 'ben' }, { name: 'chest' }, { name: 'col' },
+    { name: 'cuff' }, { name: 'dsp' }, { name: 'fp' }, { name: 'hben' },
+    { name: 'hem' }, { name: 'lo' }, { name: 'len' }, { name: 'loos' },
+    { name: 'neck' }, { name: 'pat' }, { name: 'rd' }, { name: 'shal' },
+  ],
+  'Female Shalwar & Kammez': [
+    { name: 'shp' }, { name: 'sh' }, { name: 'srs' }, { name: 'ss' },
+    { name: 'sp' }, { name: 'slv' }, { name: 'sd' }, { name: 'i1' },
+    { name: 'i2' }, { name: 'i3' }, { name: 'i4' }, { name: 'i5' },
+  ],
+  'Shirt': [
+    { name: 'i6' }, { name: 'i7' }, { name: 'i8' }, { name: 'i9' },
+    { name: 'i10' }, { name: 'i11' }, { name: 'i12' }, { name: 'i13' },
+    { name: 'i14' }, { name: 'i15' }, { name: 'i16' }, { name: 'i17' },
+  ],
+  'Dress Coat': [
+    { name: 'i18' }, { name: 'i19' }, { name: 'i20' }, { name: 'i21' },
+    { name: 'i22' }, { name: 'i23' },
+  ],
+  'Waist Coat': [
+    { name: 'i18' }, { name: 'i19' }, { name: 'i20' }, { name: 'i21' },
+    { name: 'i22' }, { name: 'i23' },
+  ],
+};
+
+// Flattened list for backward compatibility and lookups
+const iconList = Object.values(iconCategories).flat();
 
 export default function CreateTemplates({ navigation }) {
   const { theme } = useTheme();
@@ -97,6 +112,7 @@ export default function CreateTemplates({ navigation }) {
   const [modalMode, setModalMode] = useState(null); // 'step1', 'step2section', 'step2option'
   const [newItemName, setNewItemName] = useState('');
   const [selectedIcon, setSelectedIcon] = useState(iconList[0]);
+  const [selectedCategory, setSelectedCategory] = useState('Male S/K');
 
   // Delete State
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'template' | 'row' | 'section' | 'option', data: any, index: number }
@@ -317,7 +333,7 @@ export default function CreateTemplates({ navigation }) {
       onPress={() => setSelectedIcon(item)}
       style={[styles.iconItem, selectedIcon.name === item.name && { borderColor: colors.primary, borderWidth: 2 }]}
     >
-      <AppIcons name={item.name} size={50} style={{ tintColor: colors.text }} />
+      <AppIcons name={item.name} size={80} style={{ tintColor: colors.text }} />
     </TouchableOpacity>
   );
 
@@ -549,13 +565,39 @@ export default function CreateTemplates({ navigation }) {
             />
 
             {(modalMode === 'step1' || modalMode === 'step2option') && (
-              <View style={{ height: 200, marginTop: 15 }}>
+              <View style={{ height: 280, marginTop: 15 }}>
                 <Text style={[styles.label, { color: colors.subText, marginBottom: 5 }]}>Select Icon</Text>
+
+                {/* Category Selector */}
+                <View style={{ height: 40, marginBottom: 8 }}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    {Object.keys(iconCategories).map(cat => (
+                      <TouchableOpacity
+                        key={cat}
+                        onPress={() => setSelectedCategory(cat)}
+                        style={[
+                          styles.categoryChip,
+                          {
+                            backgroundColor: selectedCategory === cat ? colors.primary : colors.card,
+                            borderColor: selectedCategory === cat ? colors.primary : colors.border
+                          }
+                        ]}
+                      >
+                        <Text style={[
+                          styles.categoryText,
+                          { color: selectedCategory === cat ? '#fff' : colors.text }
+                        ]}>{cat}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+
                 <FlatList
-                  data={iconList}
-                  keyExtractor={(item, index) => index.toString()}
+                  data={iconCategories[selectedCategory]}
+                  keyExtractor={(item) => item.name}
                   renderItem={renderIconItem}
-                  numColumns={5}
+                  numColumns={4}
+                  showsVerticalScrollIndicator={false}
                 />
               </View>
             )}
@@ -808,12 +850,27 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   iconItem: {
-    width: '18%',
+    width: '23%',
     aspectRatio: 1,
     justifyContent: 'center',
     alignItems: 'center',
     margin: '1%',
     borderRadius: 8,
+  },
+
+  // Category Chips
+  categoryChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    marginRight: 10,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  categoryText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
 
   // Buttons
