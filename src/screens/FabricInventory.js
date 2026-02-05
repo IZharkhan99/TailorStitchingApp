@@ -85,6 +85,7 @@ export default function FabricInventory({ navigation }) {
     type: '',
     color: '',
     pricePerMeter: '',
+    quantity: '', // Added quantity field
     imported: false,
   });
 
@@ -157,6 +158,7 @@ export default function FabricInventory({ navigation }) {
       type: '',
       color: '',
       pricePerMeter: '',
+      quantity: '',
       imported: false,
     });
     setIsEditing(false);
@@ -176,6 +178,7 @@ export default function FabricInventory({ navigation }) {
       type: item.type,
       color: item.color,
       pricePerMeter: String(item.pricePerMeter),
+      quantity: item.quantity ? String(item.quantity) : '',
       imported: item.imported || false,
     });
     setSelectedFabric(item);
@@ -189,10 +192,16 @@ export default function FabricInventory({ navigation }) {
   };
 
   const pickImages = async () => {
+    const currentCount = form.images.length;
+    if (currentCount >= 3) {
+      Alert.alert('Limit Reached', 'You can only upload up to 3 images.');
+      return;
+    }
+
     try {
       const result = await launchImageLibrary({
         mediaType: 'photo',
-        selectionLimit: 5,
+        selectionLimit: 3 - currentCount, // Limit to remaining slots
         quality: 0.8,
       });
 
@@ -200,7 +209,10 @@ export default function FabricInventory({ navigation }) {
         setUploading(true);
         // In a real app, integrate uploadImageToSupabase here
         const newImages = result.assets.map(a => a.uri);
-        setForm(prev => ({ ...prev, images: [...prev.images, ...newImages] }));
+        setForm(prev => {
+          const updatedImages = [...prev.images, ...newImages].slice(0, 3); // Ensure max 3
+          return { ...prev, images: updatedImages };
+        });
         setUploading(false);
       }
     } catch (e) {
@@ -210,8 +222,8 @@ export default function FabricInventory({ navigation }) {
   };
 
   const handleSave = async () => {
-    if (!form.brand || !form.type || !form.color || !form.pricePerMeter) {
-      Alert.alert('Validation', 'Brand, Type, Color, and Price are required.');
+    if (!form.brand || !form.type || !form.color || !form.pricePerMeter || !form.quantity) {
+      Alert.alert('Validation', 'Brand, Type, Color, Price, and Quantity are required.');
       return;
     }
 
@@ -224,6 +236,7 @@ export default function FabricInventory({ navigation }) {
       const payload = {
         ...form,
         pricePerMeter: parseFloat(form.pricePerMeter) || 0,
+        quantity: parseFloat(form.quantity) || 0,
         updatedAt: serverTimestamp(),
       };
 
@@ -290,6 +303,10 @@ export default function FabricInventory({ navigation }) {
 
         <Text style={[styles.cardSubtitle, { color: colors.subText }]} numberOfLines={1}>
           {item.type} • {item.color}
+        </Text>
+
+        <Text style={[styles.cardSubtitle, { color: colors.subText, marginTop: -4 }]} numberOfLines={1}>
+          Qty: {item.quantity ? item.quantity + ' m' : 'N/A'}
         </Text>
 
         <View style={styles.priceRow}>
@@ -383,18 +400,28 @@ export default function FabricInventory({ navigation }) {
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }}>
               {/* Image Uploader */}
               <ScrollView horizontal style={styles.imageScroll} showsHorizontalScrollIndicator={false}>
-                <TouchableOpacity
-                  style={[styles.uploadBox, { borderColor: colors.primary, backgroundColor: colors.highlightCard }]}
-                  onPress={pickImages}
-                >
-                  {uploading ? (
-                    <ActivityIndicator color={colors.primary} />
-                  ) : (
-                    <Text style={{ fontSize: 24, color: colors.primary }}>+</Text>
-                  )}
-                </TouchableOpacity>
+                {form.images.length < 3 && (
+                  <TouchableOpacity
+                    style={[styles.uploadBox, { borderColor: colors.primary, backgroundColor: colors.highlightCard }]}
+                    onPress={pickImages}
+                  >
+                    {uploading ? (
+                      <ActivityIndicator color={colors.primary} />
+                    ) : (
+                      <Text style={{ fontSize: 24, color: colors.primary }}>+</Text>
+                    )}
+                  </TouchableOpacity>
+                )}
                 {form.images.map((img, idx) => (
-                  <Image key={idx} source={{ uri: img }} style={styles.previewImage} />
+                  <View key={idx} style={{ marginRight: 10, marginTop: 15 }}>
+                    <Image source={{ uri: img }} style={styles.previewImage} />
+                    <TouchableOpacity
+                      style={styles.removeImageBtn}
+                      onPress={() => setForm(prev => ({ ...prev, images: prev.images.filter((_, i) => i !== idx) }))}
+                    >
+                      <Text style={{ color: '#FFF', fontSize: 10, fontWeight: 'bold' }}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
                 ))}
               </ScrollView>
 
@@ -430,15 +457,30 @@ export default function FabricInventory({ navigation }) {
                 </View>
               </View>
 
-              <Text style={[styles.label, { color: colors.text }]}>Price (per meter)</Text>
-              <TextInput
-                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
-                value={form.pricePerMeter}
-                onChangeText={t => setForm({ ...form, pricePerMeter: t })}
-                keyboardType="numeric"
-                placeholder="0.00"
-                placeholderTextColor={colors.placeholder}
-              />
+              <View style={styles.rowInputs}>
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={[styles.label, { color: colors.text }]}>Price (per meter)</Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                    value={form.pricePerMeter}
+                    onChangeText={t => setForm({ ...form, pricePerMeter: t })}
+                    keyboardType="numeric"
+                    placeholder="0.00"
+                    placeholderTextColor={colors.placeholder}
+                  />
+                </View>
+                <View style={{ flex: 1, marginLeft: 8 }}>
+                  <Text style={[styles.label, { color: colors.text }]}>Quantity (meters)</Text>
+                  <TextInput
+                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                    value={form.quantity}
+                    onChangeText={t => setForm({ ...form, quantity: t })}
+                    keyboardType="numeric"
+                    placeholder="Total meters"
+                    placeholderTextColor={colors.placeholder}
+                  />
+                </View>
+              </View>
 
               <View style={[styles.switchRow, { backgroundColor: colors.highlightCard }]}>
                 <Text style={{ color: colors.text, fontWeight: '600' }}>Imported Fabric</Text>
@@ -738,7 +780,20 @@ const styles = StyleSheet.create({
     width: 70,
     height: 70,
     borderRadius: 8,
-    marginRight: 10,
+  },
+  removeImageBtn: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    backgroundColor: '#FF3B30',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#FFF',
+    zIndex: 10,
   },
   switchRow: {
     flexDirection: 'row',

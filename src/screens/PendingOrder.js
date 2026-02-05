@@ -202,7 +202,8 @@ const PendingOrder = ({ navigation, route }) => {
         setExpandedOrders({});
       }
     }
-  }, [selectedCustomer]);
+    // Changed dependency: Only reset when the customer ID changes, not when internal data (like status) updates
+  }, [selectedCustomer?.id]);
 
   // --- ACTIONS ---
 
@@ -214,14 +215,15 @@ const PendingOrder = ({ navigation, route }) => {
       const uniquePhone = session?.phone;
       const customerDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedCustomer.id);
 
-      const updatedOrders = selectedCustomer.allOrdersRef.map(o => {
+      // 1. Update the master list for Firestore
+      const updatedAllOrders = selectedCustomer.allOrdersRef.map(o => {
         if (String(o.id) === String(orderId)) {
           return { ...o, Status: newStatus.toLowerCase(), CompletedAt: formatDateTime() };
         }
         return o;
       });
 
-      await updateDoc(customerDocRef, { orders: updatedOrders });
+      await updateDoc(customerDocRef, { orders: updatedAllOrders });
 
       Alert.alert("Success", `Order marked as ${newStatus}`);
 
@@ -233,20 +235,33 @@ const PendingOrder = ({ navigation, route }) => {
         { type: "message", senderName: "Tailor", senderPhone: uniquePhone }
       );
 
-      // Update local state immediately to reflect changes in UI
-      const remaining = updatedOrders.filter(o => o.Status === 'pending' || o.Status === 'inprocess');
+      // 2. Update local state BUT DO NOT REMOVE ITEM YET
+      // We keep it visible so the user sees the status change in the open modal.
+      const updatedViewOrders = selectedCustomer.orders.map(o => {
+        if (String(o.id) === String(orderId)) {
+          return { ...o, Status: newStatus.toLowerCase() };
+        }
+        return o;
+      });
 
-      if (remaining.length === 0) {
+      // 3. Check if we should close the modal (Only if ALL items are finished)
+      const hasPendingWork = updatedViewOrders.some(o =>
+        o.Status === 'pending' || o.Status === 'inprocess'
+      );
+
+      if (!hasPendingWork) {
+        // If everything is done, close the modal
         setSelectedCustomer(null);
       } else {
+        // Update local state to show the new status badge
         setSelectedCustomer(prev => ({
           ...prev,
-          orders: remaining,
-          allOrdersRef: updatedOrders
+          orders: updatedViewOrders,
+          allOrdersRef: updatedAllOrders
         }));
       }
 
-      // Refresh data to reflect changes globally
+      // 4. Refresh background data
       fetchOrders(true);
 
     } catch (error) {
@@ -443,9 +458,10 @@ const PendingOrder = ({ navigation, route }) => {
 
                 {/* Orders List */}
                 {selectedCustomer.orders.map((order, idx) => {
-                  const isExpanded = expandedOrders[order.id];
+                  const isExpanded = !!expandedOrders[order.id];
                   const status = order.Status ? order.Status.toLowerCase() : 'pending';
                   const isPending = status === 'pending';
+                  const isCompleted = status === 'complete';
 
                   return (
                     <View
@@ -455,16 +471,19 @@ const PendingOrder = ({ navigation, route }) => {
                         borderColor: order.orderType === 'Urgent' ? colors.urgent : colors.border
                       }]}
                     >
-                      {/* Order Header - Clickable for Collapse/Expand */}
+                      {/* Order Header - Clickable for Accordion Toggle */}
                       <TouchableOpacity
                         activeOpacity={0.7}
-                        onPress={() => setExpandedOrders(prev => ({ ...prev, [order.id]: !prev[order.id] }))}
+                        onPress={() => {
+                          // Accordion logic: Close others, toggle current
+                          setExpandedOrders(prev => prev[order.id] ? {} : { [order.id]: true });
+                        }}
                         style={[styles.orderHeader, { marginBottom: isExpanded ? 8 : 0 }]}
                       >
                         <Text style={[styles.designType, { color: colors.text }]}>{order.design?.designType || 'Custom Design'}</Text>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
 
-                          <View style={{ backgroundColor: "#007AFF", padding: 5, borderRadius: 5 }}>
+                          <View style={{ backgroundColor: isCompleted ? colors.success : "#007AFF", padding: 5, borderRadius: 5 }}>
                             <Text style={styles.statusText}>{order.Status}</Text>
                           </View>
                           <Text> </Text>
@@ -566,15 +585,17 @@ const PendingOrder = ({ navigation, route }) => {
                               </TouchableOpacity>
 
                               <TouchableOpacity
-                                style={[styles.gridActionBtn, { backgroundColor: isPending ? colors.primary : colors.success }]}
-                                onPress={() => handleCompleteOrder(order.id, isPending ? 'inprocess' : 'complete')}
-                                disabled={processingOrderId === order.id}
+                                style={[styles.gridActionBtn, {
+                                  backgroundColor: isCompleted ? '#ccc' : (isPending ? colors.primary : colors.success)
+                                }]}
+                                onPress={() => !isCompleted && handleCompleteOrder(order.id, isPending ? 'inprocess' : 'complete')}
+                                disabled={processingOrderId === order.id || isCompleted}
                               >
                                 {processingOrderId === order.id ? (
                                   <ActivityIndicator size="small" color="#FFF" />
                                 ) : (
-                                  <Text style={[styles.gridActionText, { color: '#FFF' }]}>
-                                    {isPending ? 'inprocess' : 'complete'}
+                                  <Text style={[styles.gridActionText, { color: isCompleted ? '#666' : '#FFF' }]}>
+                                    {isCompleted ? 'Done' : (isPending ? 'inprocess' : 'complete')}
                                   </Text>
                                 )}
                               </TouchableOpacity>

@@ -50,6 +50,7 @@ const TabNavigator = ({ navigation }) => {
 
   useEffect(() => {
     let unsubChats = null;
+    let unsubNotifications = null;
     const unsubMessages = [];
 
     const init = async () => {
@@ -57,6 +58,7 @@ const TabNavigator = ({ navigation }) => {
       const currentUserPhone = session?.phone;
       if (!currentUserPhone) return;
 
+      // Chat Listener
       const chatsRef = collection(db, 'Chats');
 
       unsubChats = onSnapshot(chatsRef, snapshot => {
@@ -84,12 +86,20 @@ const TabNavigator = ({ navigation }) => {
           unsubMessages.push(unsubMsg);
         });
       });
+
+      // Notification Listener
+      const notificationsRef = collection(db, 'UsersData', currentUserPhone, 'Notifications');
+      unsubNotifications = onSnapshot(notificationsRef, snapshot => {
+        const count = snapshot.docs.filter(doc => !doc.data().read).length;
+        setNotificationCount(count);
+      });
     };
 
     init();
 
     return () => {
       if (unsubChats) unsubChats();
+      if (unsubNotifications) unsubNotifications();
       unsubMessages.forEach(unsub => unsub && unsub());
     };
   }, []);

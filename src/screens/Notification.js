@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, TextInput, Image, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, TextInput, Image, Dimensions, ActivityIndicator, ScrollView } from 'react-native';
 import firestore from '@react-native-firebase/firestore';
 import { getUserSession } from '../Components/getUserSession';
 import formatDateTime from '../Components/formateDateTime';
@@ -34,6 +34,12 @@ const Notification = ({ navigation }) => {
   const [fabricModalVisible, setFabricModalVisible] = useState(false);
   const [pendingOrder, setPendingOrder] = useState(null);
   const [fabricCalculation, setFabricCalculation] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  // New State for Image Viewing and Price Calculation
+  const [viewImage, setViewImage] = useState(null);
+  const [fabricUnitCost, setFabricUnitCost] = useState(0);
+  const [calculatedCost, setCalculatedCost] = useState(0);
 
   const isFocused = useIsFocused();
 
@@ -100,12 +106,40 @@ const Notification = ({ navigation }) => {
     fetchNotifications();
   }, [isFocused]);
 
-  // Logic to process the acceptance after checks
-  const processAcceptOrder = async (item, fabricData = null) => {
+  // Helper to fetch fabric price details
+  const fetchFabricDetails = async (fabricId) => {
     try {
       const session = await getUserSession();
       const tailorPhone = session?.phone;
       if (!tailorPhone) return;
+
+      const docSnap = await firestore()
+        .collection('UsersData')
+        .doc(tailorPhone)
+        .collection('Fabrices')
+        .doc(fabricId)
+        .get();
+
+      if (docSnap.exists) {
+        const data = docSnap.data();
+        const price = parseFloat(data.pricePerMeter) || 0;
+        setFabricUnitCost(price);
+      }
+    } catch (e) {
+      console.error("Error fetching fabric price", e);
+    }
+  };
+
+  // Logic to process the acceptance after checks
+  const processAcceptOrder = async (item, fabricData = null, fabricCost = 0) => {
+    setIsLoading(true);
+    try {
+      const session = await getUserSession();
+      const tailorPhone = session?.phone;
+      if (!tailorPhone) {
+        setIsLoading(false);
+        return false;
+      }
 
       // Handle both structure possibilities safely
       const order = item.data?.orderDetails || item.orderDetails;
@@ -127,10 +161,13 @@ const Notification = ({ navigation }) => {
         completeAt: 0,
         AmountStatus: {
           Paid: 0,
-          unPaid: 0,
+          unPaid: fabricCost, // Initialize unpaid amount with fabric cost
         },
         // Store calculated fabric if provided
-        ...(fabricData ? { fabricCalculation: fabricData } : {}),
+        ...(fabricData ? {
+          fabricCalculation: fabricData,
+          fabricCost: fabricCost
+        } : {}),
       };
 
       const db = firestore();
@@ -144,13 +181,17 @@ const Notification = ({ navigation }) => {
       const prev = orderSnap.exists && orderSnap.data() ? orderSnap.data() : {};
       const existingOrders = Array.isArray(prev.orders) ? prev.orders : [];
 
+      // Use enriched customer details (Display Name & Image) if available
+      const customerName = item.customerName || order.name;
+      const customerImage = item.customerImage || order.image || '';
+
       await orderRef.set(
         {
           ...prev,
-          name: order.name,
+          name: customerName,
           phone: order.phone,
           address: order.address,
-          image: order.image || '',
+          image: customerImage,
           orders: [...existingOrders, orderItem],
           orderDate: formatDateTime(),
         },
@@ -158,7 +199,7 @@ const Notification = ({ navigation }) => {
       );
 
       // Delete notification after accepting
-      //await deleteNotification(item.id, false);
+      await deleteNotification(item.id, false);
 
       // Send confirmation push
       SendPushNotification(
@@ -172,10 +213,18 @@ const Notification = ({ navigation }) => {
         }
       );
 
-      Alert.alert('✅ Order Accepted', 'This order has been added to your Pending Orders.');
+      setIsLoading(false);
+      setTimeout(() => {
+        Alert.alert('Order Accepted', 'This order has been added to your Pending Orders.');
+      }, 100);
+      return true;
     } catch (error) {
       console.error('❌ Error accepting order:', error);
-      Alert.alert('Error', 'Something went wrong while accepting the order.');
+      setIsLoading(false);
+      setTimeout(() => {
+        Alert.alert('Error', 'Something went wrong while accepting the order.');
+      }, 100);
+      return false;
     }
   };
 
@@ -184,23 +233,76 @@ const Notification = ({ navigation }) => {
     const order = item.data?.orderDetails || item.orderDetails;
     console.log("item fabricId:", order?.fabricId);
 
-   
     if (!order?.fabricId) {
       // If fabricId exists, proceed to accept
       await processAcceptOrder(item);
     } else {
-      //setPendingOrder(item);
-      //setFabricCalculation(''); // Reset input
-      //setFabricModalVisible(true);
+      setPendingOrder(item);
+      setFabricCalculation(''); // Reset input
+      setFabricUnitCost(0); // Reset cost
+      setCalculatedCost(0); // Reset total
+      setFabricModalVisible(true);
+      // Fetch price immediately to allow calculation
+      fetchFabricDetails(order.fabricId);
+    }
+  };
+
+  // Handle Quantity Input Change
+  const handleQuantityChange = (text) => {
+    setFabricCalculation(text);
+    const qty = parseFloat(text);
+    if (!isNaN(qty) && fabricUnitCost > 0) {
+      setCalculatedCost(qty * fabricUnitCost);
+    } else {
+      setCalculatedCost(0);
     }
   };
 
   // ✅ Confirm Fabric Calculation from Modal
-  const handleConfirmFabric = async () => {
+  const handleConfirmFabric = () => {
     if (pendingOrder) {
+      const amount = parseFloat(fabricCalculation);
+      if (isNaN(amount) || amount <= 0) {
+        Alert.alert('Invalid Input', 'Please enter a valid numeric amount (e.g. 4.5).');
+        return;
+      }
+
       setFabricModalVisible(false);
-      await processAcceptOrder(pendingOrder, fabricCalculation);
-      setPendingOrder(null);
+      // Small delay to allow fabric modal to close smoothly before loader appears
+      setTimeout(async () => {
+        setIsLoading(true);
+        try {
+          const session = await getUserSession();
+          const tailorPhone = session?.phone;
+          const order = pendingOrder.data?.orderDetails || pendingOrder.orderDetails;
+          const fabricId = order?.fabricId;
+
+          // Use the calculated cost based on the fetched unit price
+          const totalCost = amount * fabricUnitCost;
+
+          // Deduct inventory if fabricId exists
+          if (tailorPhone && fabricId) {
+            const fabricRef = firestore()
+              .collection('UsersData')
+              .doc(tailorPhone)
+              .collection('Fabrices')
+              .doc(fabricId);
+
+            // Update quantity
+            await fabricRef.update({
+              quantity: firestore.FieldValue.increment(-amount)
+            });
+          }
+
+          await processAcceptOrder(pendingOrder, fabricCalculation, totalCost);
+        } catch (error) {
+          console.error('Error updating inventory:', error);
+          setIsLoading(false);
+          Alert.alert('Error', 'Failed to update fabric inventory.');
+        } finally {
+          setPendingOrder(null);
+        }
+      }, 400);
     }
   };
 
@@ -250,10 +352,11 @@ const Notification = ({ navigation }) => {
 
   // 🧱 Render each notification card (Order Only)
   const renderItem = ({ item }) => {
+    console.log("----------------------->>>>>item", JSON.stringify(item));
     const order = item.data?.orderDetails || item.orderDetails || {};
-    const isUrgent = order.orderTypeTop === 'urgent';
+    const isUrgent = order.orderTypeTop === 'Urgent';
     const cardBackgroundColor = item.read ? colors.card : colors.highlightCard;
-    
+
     // Use fetched customer data if available, otherwise fallback to notification data
     const displayName = item.customerName || 'Customer';
     const displayImage = item.customerImage;
@@ -273,7 +376,7 @@ const Notification = ({ navigation }) => {
         <View style={styles.cardHeader}>
           {/* Avatar */}
           <View style={styles.avatarContainer}>
-             <Image
+            <Image
               source={displayImage ? { uri: displayImage } : require('../Resource/profile.png')}
               style={styles.avatar}
             />
@@ -289,7 +392,7 @@ const Notification = ({ navigation }) => {
             </View>
 
             <Text style={[styles.subTitle, { color: colors.primary }]}>
-               {`New Order ${isUrgent ? '• URGENT ⚡' : ''}`}
+              {`New Order ${isUrgent ? '• URGENT ⚡' : ''}`}
             </Text>
 
             <Text style={[styles.detailText, { color: colors.subText }]}>
@@ -297,33 +400,33 @@ const Notification = ({ navigation }) => {
             </Text>
 
             <View style={styles.orderDetailContainer}>
-                 <Text style={[styles.detailText, { color: colors.text }]}>
-                  🧵 {order.clothType || 'N/A'} • 🎨 {order.clothColor || 'N/A'}
-                </Text>
-                <Text style={[styles.detailText, { color: colors.subText, marginTop: 2 }]} numberOfLines={1}>
-                  📍 {order.address || 'No address provided'}
-                </Text>
+              <Text style={[styles.detailText, { color: colors.text }]}>
+                🧵 {order.clothType || 'N/A'} • 🎨 {order.clothColor || 'N/A'}
+              </Text>
+              <Text style={[styles.detailText, { color: colors.subText, marginTop: 2 }]} numberOfLines={1}>
+                📍 {order.address || 'No address provided'}
+              </Text>
             </View>
           </View>
         </View>
 
         {/* Action Buttons for Orders */}
         <View style={[styles.actionRow, { borderTopColor: colors.divider }]}>
-             <TouchableOpacity
-              style={[styles.actionButton, { backgroundColor: colors.danger + '15' }]} // 15 is hex alpha (~8%)
-              onPress={() => handleDeny(item)}
-            >
-              <Text style={[styles.actionText, { color: colors.danger }]}>Deny</Text>
-            </TouchableOpacity>
-            
-            <View style={{width: 10}} />
+          <TouchableOpacity
+            style={[styles.actionButton, { backgroundColor: colors.danger + '15' }]} // 15 is hex alpha (~8%)
+            onPress={() => handleDeny(item)}
+          >
+            <Text style={[styles.actionText, { color: colors.danger }]}>Deny</Text>
+          </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.actionButton, { backgroundColor: colors.success + '15' }]}
-              onPress={() => handleAccept(item)}
-            >
-              <Text style={[styles.actionText, { color: colors.success }]}>Accept</Text>
-            </TouchableOpacity>
+          <View style={{ width: 10 }} />
+
+          <TouchableOpacity
+            style={[styles.actionButton, { backgroundColor: colors.success + '15' }]} // 15 is hex alpha
+            onPress={() => handleAccept(item)}
+          >
+            <Text style={[styles.actionText, { color: colors.success }]}>Accept</Text>
+          </TouchableOpacity>
         </View>
       </View>
     );
@@ -357,9 +460,31 @@ const Notification = ({ navigation }) => {
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { backgroundColor: colors.modalBg }]}>
             <View style={styles.modalHeader}>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>Fabric Calculation</Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Fabric Calculation</Text>
             </View>
-            
+
+            {/* Fabric Details Section */}
+            {pendingOrder && (
+              <View style={styles.fabricDetailsContainer}>
+                <Text style={[styles.detailLabel, { color: colors.text }]}>Fabric Details:</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.fabricScroll}>
+                  {((pendingOrder.data?.orderDetails?.fabricImage || pendingOrder.orderDetails?.fabricImage) || []).map((img, index) => (
+                    <TouchableOpacity key={index} onPress={() => setViewImage(img)} activeOpacity={0.8}>
+                      <Image source={{ uri: img }} style={styles.fabricImagePreview} />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+                <View style={styles.fabricInfoRow}>
+                  <Text style={[styles.fabricInfoText, { color: colors.subText }]}>
+                    Type: <Text style={{ color: colors.text, fontWeight: '600' }}>{pendingOrder.data?.orderDetails?.clothType || pendingOrder.orderDetails?.clothType || 'N/A'}</Text>
+                  </Text>
+                  <Text style={[styles.fabricInfoText, { color: colors.subText }]}>
+                    Color: <Text style={{ color: colors.text, fontWeight: '600' }}>{pendingOrder.data?.orderDetails?.clothColor || pendingOrder.orderDetails?.clothColor || 'N/A'}</Text>
+                  </Text>
+                </View>
+              </View>
+            )}
+
             <Text style={[styles.modalSubtitle, { color: colors.subText }]}>
               Enter the amount of fabric required for this order (e.g., in meters).
             </Text>
@@ -372,9 +497,23 @@ const Notification = ({ navigation }) => {
               placeholder="e.g. 4.5 meters"
               placeholderTextColor={colors.placeholder}
               value={fabricCalculation}
-              onChangeText={setFabricCalculation}
+              onChangeText={handleQuantityChange}
               autoFocus
+              keyboardType="numeric"
             />
+
+            {/* Price Calculation Display */}
+            {fabricUnitCost > 0 && (
+              <View style={[styles.priceCalculationBox, { backgroundColor: colors.highlightCard }]}>
+                <Text style={[styles.priceText, { color: colors.subText }]}>
+                  Price per meter: <Text style={{ color: colors.text, fontWeight: '600' }}>Rs. {fabricUnitCost}</Text>
+                </Text>
+                <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                <Text style={[styles.totalPriceText, { color: colors.primary }]}>
+                  Total Cost: Rs. {calculatedCost.toFixed(2)}
+                </Text>
+              </View>
+            )}
 
             <View style={styles.modalFooter}>
               <TouchableOpacity
@@ -394,6 +533,44 @@ const Notification = ({ navigation }) => {
           </View>
         </View>
       </Modal>
+
+      {/* Loading Modal */}
+      <Modal
+        transparent={true}
+        animationType="fade"
+        visible={isLoading}
+        onRequestClose={() => { }}
+      >
+        <View style={styles.loaderOverlay}>
+          <View style={[styles.loaderCard, { backgroundColor: colors.card }]}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={[styles.loaderText, { color: colors.text }]}>Accepting Order...</Text>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Full Screen Image Viewer Modal */}
+      <Modal
+        visible={!!viewImage}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setViewImage(null)}
+      >
+        <View style={styles.fullImageOverlay}>
+          <TouchableOpacity
+            style={styles.closeImageBtn}
+            onPress={() => setViewImage(null)}
+            hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}
+          >
+            <Text style={styles.closeImageText}>✕</Text>
+          </TouchableOpacity>
+          <Image
+            source={{ uri: viewImage }}
+            style={styles.fullImage}
+            resizeMode="contain"
+          />
+        </View>
+      </Modal>
     </View>
   );
 };
@@ -403,7 +580,7 @@ export default Notification;
 const styles = StyleSheet.create({
   container: { flex: 1 },
   listContent: { padding: 16, paddingBottom: 40 },
-  
+
   // Empty State
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', marginTop: -50 },
   emptyImage: { width: 80, height: 80, marginBottom: 16, opacity: 0.5 },
@@ -513,7 +690,7 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   modalHeader: {
-      marginBottom: 8,
+    marginBottom: 8,
   },
   modalTitle: {
     fontSize: 20,
@@ -529,11 +706,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 14,
     fontSize: 16,
-    marginBottom: 24,
+    marginBottom: 16,
   },
   modalFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    marginTop: 24,
   },
   modalBtn: {
     flex: 0.48,
@@ -552,5 +730,109 @@ const styles = StyleSheet.create({
   modalBtnText: {
     fontWeight: '600',
     fontSize: 15,
+  },
+
+  // Fabric Details in Modal
+  fabricDetailsContainer: {
+    marginBottom: 16,
+    width: '100%',
+  },
+  detailLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  fabricScroll: {
+    marginBottom: 10,
+  },
+  fabricImagePreview: {
+    width: 60,
+    height: 60,
+    borderRadius: 8,
+    marginRight: 8,
+    backgroundColor: '#eee',
+  },
+  fabricInfoRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  fabricInfoText: {
+    fontSize: 13,
+    marginRight: 12,
+  },
+
+  // Price Calculation Styles
+  priceCalculationBox: {
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 8,
+  },
+  priceText: {
+    fontSize: 14,
+    marginBottom: 4,
+  },
+  divider: {
+    height: 1,
+    marginVertical: 6,
+    opacity: 0.5,
+  },
+  totalPriceText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+
+  // Loader Styles
+  loaderOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loaderCard: {
+    padding: 24,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    minWidth: 180,
+  },
+  loaderText: {
+    marginTop: 16,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+
+  // Full Screen Image Viewer Styles
+  fullImageOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fullImage: {
+    width: Dimensions.get('window').width,
+    height: Dimensions.get('window').height * 0.8,
+  },
+  closeImageBtn: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    zIndex: 10,
+    padding: 10,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: 20,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeImageText: {
+    color: '#FFF',
+    fontSize: 18,
+    fontWeight: 'bold',
   },
 });

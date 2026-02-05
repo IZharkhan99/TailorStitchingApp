@@ -84,13 +84,32 @@ const CompleteOrder = ({ navigation }) => {
 
   // Financials
   const [discount, setDiscount] = useState('');
-  const [totals, setTotals] = useState({ subtotal: 0, paid: 0, unpaid: 0, netTotal: 0, balance: 0 });
+  const [totals, setTotals] = useState({
+    subtotal: 0,
+    paid: 0,
+    unpaid: 0,
+    netTotal: 0,
+    balance: 0,
+    stitchingTotal: 0,
+    fabricTotal: 0
+  });
   const [hasUnpaidItems, setHasUnpaidItems] = useState(false);
 
   // Invoice / Receipt Modal
   const [recipModel, setRecipModel] = useState(false);
   const viewShotRef = useRef();
   const [sharing, setSharing] = useState(false);
+
+  // Safety check for totals to prevent crash if state is undefined
+  const safeTotals = totals || {
+    subtotal: 0,
+    paid: 0,
+    unpaid: 0,
+    netTotal: 0,
+    balance: 0,
+    stitchingTotal: 0,
+    fabricTotal: 0
+  };
 
   // --- DATA LOADING ---
   const fetchData = async () => {
@@ -211,7 +230,7 @@ const CompleteOrder = ({ navigation }) => {
   // --- CALCULATIONS ---
   useEffect(() => {
     if (!Array.isArray(orderAmounts) || orderAmounts.length === 0) {
-      setTotals({ subtotal: 0, paid: 0, unpaid: 0, netTotal: 0, balance: 0 });
+      setTotals({ subtotal: 0, paid: 0, unpaid: 0, netTotal: 0, balance: 0, stitchingTotal: 0, fabricTotal: 0 });
       setHasUnpaidItems(false);
       return;
     }
@@ -219,6 +238,8 @@ const CompleteOrder = ({ navigation }) => {
     let subtotal = 0;
     let totalPaidInput = 0;
     let anyUnpaid = false;
+    let stitchingTotal = 0;
+    let fabricTotal = 0;
 
     // Calculate totals for SELECTED orders only
     orderAmounts.forEach(o => {
@@ -227,6 +248,10 @@ const CompleteOrder = ({ navigation }) => {
         const u = Number(o.unpaid || 0);
         subtotal += (p + u);
         totalPaidInput += p;
+
+        stitchingTotal += (o.stitchingCost || 0);
+        fabricTotal += (o.fabricCost || 0);
+
         if (u > 0) anyUnpaid = true;
       }
     });
@@ -250,7 +275,9 @@ const CompleteOrder = ({ navigation }) => {
       paid: effectivePaid,
       unpaid: subtotal - totalPaidInput, // Raw unpaid amount from inputs
       netTotal: totalPayable,
-      balance
+      balance,
+      stitchingTotal,
+      fabricTotal
     });
   }, [orderAmounts, discount]);
 
@@ -263,11 +290,25 @@ const CompleteOrder = ({ navigation }) => {
 
     const initialAmounts = (item.orders || []).map(order => {
       const label = order.orderTypeBottom?.toLowerCase();
-      const cost = costList?.[label] ?? 0;
+
+      // CHANGED: Prioritize order.price/amount over costList
+      // This ensures that if a specific price was set for the order, it is used.
+      let stitchingCost = Number(order.price || order.amount || 0);
+
+      if (stitchingCost === 0) {
+        stitchingCost = Number(costList?.[label] ?? 0);
+      }
+
+      // Corrected: Use fabricCost instead of fabricPrice to ensure it's added to total
+      const fabricCost = Number(order.fabricCost ?? 0);
+      const totalCost = stitchingCost + fabricCost;
+
       return {
-        paid: cost.toString(),
+        paid: totalCost.toString(),
         unpaid: '0',
-        originalCost: cost,
+        originalCost: totalCost,
+        stitchingCost,
+        fabricCost,
         isSelected: true // Default to selected
       };
     });
@@ -489,6 +530,9 @@ const CompleteOrder = ({ navigation }) => {
     const unpaid = orderAmounts[idx]?.unpaid ?? '0';
     const isSelected = orderAmounts[idx]?.isSelected ?? false;
 
+    const fabricMeters = order.fabricCalculation;
+    const fabricPrice = order.fabricCost ?? 0;
+
     return (
       <View
         key={idx}
@@ -520,9 +564,28 @@ const CompleteOrder = ({ navigation }) => {
                   {isUrgent ? 'URGENT' : 'NORMAL'}
                 </Text>
               </View>
+
               <Text style={{ fontSize: 12, color: colors.subText }}>
                 Paid: {paid} | Unpaid: {unpaid}
               </Text>
+
+              {/* Fabric Details Display - Moved Above */}
+              {(fabricMeters || fabricPrice > 0) && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, marginBottom: 4 }}>
+                  {fabricMeters && (
+                    <View style={{ backgroundColor: colors.highlight, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginRight: 8 }}>
+                      <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '600' }}>Fabric: {fabricMeters}/m</Text>
+                    </View>
+                  )}
+                  {fabricPrice > 0 && (
+                    <View style={{ backgroundColor: colors.highlight, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginRight: 8 }}>
+                      <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '600' }}>Rs: {fabricPrice}/-</Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+
             </View>
 
             <Text style={{ fontSize: 18, color: colors.subText, transform: [{ rotate: isExpanded ? '90deg' : '0deg' }], marginLeft: 8 }}>›</Text>
@@ -638,9 +701,25 @@ const CompleteOrder = ({ navigation }) => {
 
               {/* Totals & Discount */}
               <View style={[styles.totalsContainer, { borderTopColor: colors.divider }]}>
+
+                {/* Cost Breakdown */}
+                <View style={styles.totalRow}>
+                  <Text style={[styles.totalLabel, { color: colors.subText, fontWeight: 'normal' }]}>Stitching Cost:</Text>
+                  <Text style={[styles.totalValue, { color: colors.text, fontSize: 15 }]}>Rs. {safeTotals.stitchingTotal}</Text>
+                </View>
+
+                {safeTotals.fabricTotal > 0 && (
+                  <View style={styles.totalRow}>
+                    <Text style={[styles.totalLabel, { color: colors.subText, fontWeight: 'normal' }]}>Fabric Cost:</Text>
+                    <Text style={[styles.totalValue, { color: colors.text, fontSize: 15 }]}>Rs. {safeTotals.fabricTotal}</Text>
+                  </View>
+                )}
+
+                <View style={[styles.divider, { marginVertical: 8, backgroundColor: colors.divider }]} />
+
                 <View style={styles.totalRow}>
                   <Text style={[styles.totalLabel, { color: colors.text }]}>Subtotal:</Text>
-                  <Text style={[styles.totalValue, { color: colors.text }]}>Rs. {totals.subtotal}</Text>
+                  <Text style={[styles.totalValue, { color: colors.text }]}>Rs. {safeTotals.subtotal}</Text>
                 </View>
 
                 <View style={styles.totalRow}>
@@ -664,14 +743,14 @@ const CompleteOrder = ({ navigation }) => {
 
                 <View style={styles.totalRow}>
                   <Text style={[styles.totalLabel, { color: colors.text }]}>Total Payable:</Text>
-                  <Text style={[styles.totalValue, { color: colors.primary }]}>Rs. {totals.netTotal}</Text>
+                  <Text style={[styles.totalValue, { color: colors.primary }]}>Rs. {safeTotals.netTotal}</Text>
                 </View>
                 <View style={styles.totalRow}>
                   <Text style={[styles.totalLabel, { color: colors.text }]}>Paid Amount:</Text>
-                  <Text style={[styles.totalValue, { color: colors.success }]}>Rs. {totals.paid}</Text>
+                  <Text style={[styles.totalValue, { color: colors.success }]}>Rs. {safeTotals.paid}</Text>
                 </View>
 
-                {totals.balance <= 0 ? (
+                {safeTotals.balance <= 0 ? (
                   <View style={styles.totalRow}>
                     <Text style={[styles.totalLabel, { color: colors.text }]}>Status:</Text>
                     <Text style={[styles.totalValue, { color: colors.success }]}>Fully Paid</Text>
@@ -679,7 +758,7 @@ const CompleteOrder = ({ navigation }) => {
                 ) : (
                   <View style={styles.totalRow}>
                     <Text style={[styles.totalLabel, { color: colors.text }]}>Amount Due:</Text>
-                    <Text style={[styles.totalValue, { color: colors.danger }]}>Rs. {totals.balance}</Text>
+                    <Text style={[styles.totalValue, { color: colors.danger }]}>Rs. {safeTotals.balance}</Text>
                   </View>
                 )}
               </View>
@@ -749,9 +828,19 @@ const CompleteOrder = ({ navigation }) => {
                     if (!item.isSelected) return null; // Only show selected items
                     const label = selectedOrder?.orders[idx]?.orderTypeBottom || 'Order';
                     const totalItem = Number(item.paid) + Number(item.unpaid);
+                    const stitching = item.stitchingCost;
+                    const fabric = item.fabricCost;
+
                     return (
                       <View key={idx} style={{ flexDirection: 'row', marginBottom: 6 }}>
-                        <Text style={{ flex: 1, color: '#333' }}>{label}</Text>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: '#333' }}>{label}</Text>
+                          {fabric > 0 && (
+                            <Text style={{ fontSize: 10, color: '#666' }}>
+                              (Stitching: {stitching}, Fabric: {fabric})
+                            </Text>
+                          )}
+                        </View>
                         <Text style={{ width: 80, textAlign: 'right', color: '#333' }}>{totalItem}</Text>
                       </View>
                     );
@@ -760,15 +849,18 @@ const CompleteOrder = ({ navigation }) => {
 
                 {/* Totals */}
                 <View style={{ alignItems: 'flex-end', marginTop: 10, borderTopWidth: 1, borderTopColor: '#EEE', paddingTop: 10 }}>
-                  <Text style={{ color: '#000' }}>Subtotal:  {totals.subtotal}</Text>
-                  {Number(discount) > 0 && !hasUnpaidItems && <Text style={{ color: '#FF3B30' }}>Discount: -{discount}</Text>}
-                  <Text style={{ fontWeight: 'bold', fontSize: 16, marginTop: 5, color: '#000' }}>Total Payable:  {totals.netTotal}</Text>
-                  <Text style={{ color: '#34C759', marginTop: 5 }}>Paid Amount:  {totals.paid}</Text>
+                  <Text style={{ color: '#666', fontSize: 12 }}>Stitching: {safeTotals.stitchingTotal}</Text>
+                  {safeTotals.fabricTotal > 0 && <Text style={{ color: '#666', fontSize: 12 }}>Fabric: {safeTotals.fabricTotal}</Text>}
 
-                  {totals.balance <= 0 ? (
+                  <Text style={{ color: '#000', marginTop: 4 }}>Subtotal:  {safeTotals.subtotal}</Text>
+                  {Number(discount) > 0 && !hasUnpaidItems && <Text style={{ color: '#FF3B30' }}>Discount: -{discount}</Text>}
+                  <Text style={{ fontWeight: 'bold', fontSize: 16, marginTop: 5, color: '#000' }}>Total Payable:  {safeTotals.netTotal}</Text>
+                  <Text style={{ color: '#34C759', marginTop: 5 }}>Paid Amount:  {safeTotals.paid}</Text>
+
+                  {safeTotals.balance <= 0 ? (
                     <Text style={{ color: '#34C759', marginTop: 5, fontWeight: 'bold' }}>Status: Fully Paid</Text>
                   ) : (
-                    <Text style={{ color: '#FF3B30', marginTop: 5, fontWeight: 'bold' }}>Amount Due:  {totals.balance}</Text>
+                    <Text style={{ color: '#FF3B30', marginTop: 5, fontWeight: 'bold' }}>Amount Due:  {safeTotals.balance}</Text>
                   )}
                 </View>
 

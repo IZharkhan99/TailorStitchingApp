@@ -355,7 +355,7 @@ export default function TailorsScreen() {
       clothType: selectedFabric ? selectedFabric.type : clothType,
       clothColor: selectedFabric ? selectedFabric.color : clothColor,
       fabricId: selectedFabric ? selectedFabric.id : null,
-      fabricImage: selectedFabric?.images?.[0] || null,
+      fabricImage: selectedFabric?.images || null,
       additionalInstructions: step3Description,
       orderTypeTop,
       orderTypeBottom,
@@ -364,6 +364,7 @@ export default function TailorsScreen() {
       createdAt: serverTimestamp(),
       status: 'Pending'
     };
+
 
     try {
       // 2. Save Notification to Firestore
@@ -502,28 +503,75 @@ export default function TailorsScreen() {
 
                   {/* Fabrics Section */}
                   <View style={styles.sectionContainer}>
-                    <Text style={[styles.sectionTitle, { color: colors.text }]}>Available Fabrics {selectedFabric && '(Selected)'}</Text>
+                    <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                      Available Fabrics {selectedFabric && <Text style={{ fontSize: 14, fontWeight: 'normal', color: colors.primary }}>(Selected)</Text>}
+                    </Text>
                     {fabrics.length > 0 ? (
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                        {fabrics.map((fab, idx) => (
-                          <TouchableOpacity
-                            key={idx}
-                            onPress={() => setSelectedFabric(selectedFabric?.id === fab.id ? null : fab)}
-                            style={[styles.fabricCard, { backgroundColor: colors.card, borderColor: selectedFabric?.id === fab.id ? colors.primary : 'transparent', borderWidth: 2 }]}
-                          >
-                            <Image source={fab.images?.[0] ? { uri: fab.images[0] } : require('../Resource/edit.png')} style={styles.fabricImg} />
-                            <View style={styles.fabricDetails}>
-                              <Text numberOfLines={1} style={[styles.fabricName, { color: colors.text }]}>{fab.brand} - {fab.color}</Text>
-                              <Text style={[styles.fabricPrice, { color: colors.primary }]}>Rs. {fab.pricePerMeter}/m</Text>
-                            </View>
-                            {selectedFabric?.id === fab.id &&
-                              <View style={[styles.checkBadge, { backgroundColor: colors.primary }]}><Text style={{ color: 'white' }}>✓</Text></View>
-                            }
-                          </TouchableOpacity>
-                        ))}
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ paddingLeft: 4, paddingRight: 20, paddingBottom: 10 }}
+                      >
+                        {fabrics.map((fab, idx) => {
+                          const isSelected = selectedFabric?.id === fab.id;
+                          const isImported = fab.imported === true || fab.imported === 'true' || fab.imported === 'Yes';
+
+                          return (
+                            <TouchableOpacity
+                              key={idx}
+                              onPress={() => setSelectedFabric(isSelected ? null : fab)}
+                              activeOpacity={0.9}
+                              style={[
+                                styles.fabricCard,
+                                {
+                                  backgroundColor: colors.card,
+                                  borderColor: isSelected ? colors.primary : colors.border,
+                                  borderWidth: isSelected ? 2 : 1,
+                                  shadowColor: colors.shadow
+                                }
+                              ]}
+                            >
+                              <View>
+                                <Image
+                                  source={fab.images?.[0] ? { uri: fab.images[0] } : require('../Resource/edit.png')}
+                                  style={styles.fabricImg}
+                                />
+                                {isImported && (
+                                  <View style={styles.importedBadge}>
+                                    <Text style={styles.importedText}>IMPORTED</Text>
+                                  </View>
+                                )}
+                                {isSelected && (
+                                  <View style={[styles.checkBadge, { backgroundColor: colors.primary }]}>
+                                    <Text style={{ color: 'white', fontWeight: 'bold' }}>✓</Text>
+                                  </View>
+                                )}
+                              </View>
+                              <View style={styles.fabricDetails}>
+                                <Text numberOfLines={1} style={[styles.fabricBrand, { color: colors.text }]}>
+                                  {fab.brand || 'Unbranded'}
+                                </Text>
+                                <Text numberOfLines={1} style={[styles.fabricSub, { color: colors.subText }]}>
+                                  {fab.color} • {fab.type}
+                                </Text>
+
+                                <View style={[styles.divider, { backgroundColor: colors.divider, marginVertical: 6, height: 1 }]} />
+
+                                <View style={styles.fabricRowBetween}>
+                                  <Text style={[styles.fabricPrice, { color: colors.primary }]}>
+                                    Rs. {fab.pricePerMeter}/m
+                                  </Text>
+                                  <View style={[styles.qtyBadge, { backgroundColor: colors.highlightCard }]}>
+                                    <Text style={[styles.fabricQty, { color: colors.text }]}>Qty: {fab.quantity}/m</Text>
+                                  </View>
+                                </View>
+                              </View>
+                            </TouchableOpacity>
+                          );
+                        })}
                       </ScrollView>
                     ) : (
-                      <Text style={{ color: colors.subText, fontStyle: 'italic' }}>No fabrics listed.</Text>
+                      <Text style={{ color: colors.subText, fontStyle: 'italic', marginLeft: 4 }}>No fabrics listed.</Text>
                     )}
                   </View>
 
@@ -785,7 +833,7 @@ const styles = StyleSheet.create({
   cardSub: { fontSize: 13 },
   ratingBadge: { backgroundColor: 'rgba(255, 215, 0, 0.4)', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
 
-  // Modal Base (Updated for Bottom Sheet Style)
+  // Modal Base
   modalOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
   modalBackdrop: { flex: 1 },
   modalContent: {
@@ -813,15 +861,30 @@ const styles = StyleSheet.create({
   profileName: { fontSize: 20, fontWeight: '700' },
   profileAddress: { fontSize: 14, textAlign: 'center' },
 
-  // Fabrics
-  sectionContainer: { marginBottom: 20 },
-  sectionTitle: { fontSize: 16, fontWeight: '700', marginBottom: 10 },
-  fabricCard: { width: 110, borderRadius: 12, marginRight: 12, overflow: 'hidden', elevation: 2 },
-  fabricImg: { width: '100%', height: 80, backgroundColor: '#eee' },
-  fabricDetails: { padding: 8 },
-  fabricName: { fontSize: 12, fontWeight: '600' },
-  fabricPrice: { fontSize: 11, fontWeight: '700', marginTop: 2 },
-  checkBadge: { position: 'absolute', top: 5, right: 5, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  // Fabrics Refined
+  sectionContainer: { marginBottom: 24 },
+  sectionTitle: { fontSize: 17, fontWeight: '700', marginBottom: 12, paddingHorizontal: 4 },
+  fabricCard: {
+    width: 160,
+    borderRadius: 16,
+    marginRight: 16,
+    elevation: 4,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    marginBottom: 10, // space for shadow
+  },
+  fabricImg: { width: '100%', height: 110, backgroundColor: '#ececec', borderTopRightRadius: 15, borderTopLeftRadius: 15 },
+  fabricDetails: { padding: 12 },
+  fabricBrand: { fontSize: 14, fontWeight: '700', marginBottom: 2 },
+  fabricSub: { fontSize: 12, marginBottom: 8 },
+  fabricRowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
+  fabricPrice: { fontSize: 14, fontWeight: '700' },
+  fabricQty: { fontSize: 11, fontWeight: '500' },
+  qtyBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  importedBadge: { position: 'absolute', top: 8, left: 8, backgroundColor: 'rgba(0,0,0,0.7)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, zIndex: 1 },
+  importedText: { color: '#fff', fontSize: 9, fontWeight: '700', letterSpacing: 0.5 },
+  checkBadge: { position: 'absolute', top: 8, right: 8, width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', zIndex: 1, borderWidth: 1.5, borderColor: '#fff' },
 
   // Accordions
   accordion: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 12 },
@@ -862,3 +925,5 @@ const styles = StyleSheet.create({
   featIconCard: { width: 50, height: 50, marginBottom: 8 },
   selectedFabricPreview: { flexDirection: 'row', alignItems: 'center', padding: 10, borderRadius: 10, marginBottom: 15 }
 });
+
+//
