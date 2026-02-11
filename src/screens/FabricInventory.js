@@ -32,17 +32,12 @@ import {
   getDocs,
   serverTimestamp,
 } from '@react-native-firebase/firestore';
-import { launchImageLibrary } from 'react-native-image-picker';
 import { useFocusEffect } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
+import uploadImageToSupabase from '../Supabase/uploadImageToSupabase';
 
 const { width } = Dimensions.get('window');
-
-// Placeholder function for the existing Supabase upload logic
-const uploadImageToSupabase = async (uri) => {
-  return uri;
-};
 
 export default function FabricInventory({ navigation }) {
   const { theme } = useTheme();
@@ -76,6 +71,7 @@ export default function FabricInventory({ navigation }) {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [imageUploading, setImageUploading] = useState(false);
   const [selectedFabric, setSelectedFabric] = useState(null);
 
   // Form State
@@ -191,33 +187,31 @@ export default function FabricInventory({ navigation }) {
     setShowDeleteModal(true);
   };
 
-  const pickImages = async () => {
-    const currentCount = form.images.length;
-    if (currentCount >= 3) {
+  const handleAddImage = async () => {
+    if (form.images.length >= 3) {
       Alert.alert('Limit Reached', 'You can only upload up to 3 images.');
       return;
     }
 
     try {
-      const result = await launchImageLibrary({
-        mediaType: 'photo',
-        selectionLimit: 3 - currentCount, // Limit to remaining slots
-        quality: 0.8,
-      });
+      setImageUploading(true);
+      const session = await getUserSession();
+      const phone = session?.phone;
 
-      if (result.assets && result.assets.length > 0) {
-        setUploading(true);
-        // In a real app, integrate uploadImageToSupabase here
-        const newImages = result.assets.map(a => a.uri);
-        setForm(prev => {
-          const updatedImages = [...prev.images, ...newImages].slice(0, 3); // Ensure max 3
-          return { ...prev, images: updatedImages };
-        });
-        setUploading(false);
+      // The utility handles picking AND uploading
+      const result = await uploadImageToSupabase(phone, 'Fabrices');
+
+      if (result && result.publicUrl) {
+        setForm(prev => ({
+          ...prev,
+          images: [...prev.images, result.publicUrl]
+        }));
       }
     } catch (e) {
-      console.error('Upload error:', e);
-      setUploading(false);
+      console.error('Image upload error:', e);
+      Alert.alert('Error', 'Failed to upload image.');
+    } finally {
+      setImageUploading(false);
     }
   };
 
@@ -228,11 +222,13 @@ export default function FabricInventory({ navigation }) {
     }
 
     try {
+      setUploading(true);
       const session = await getUserSession();
       const phone = session?.phone;
       const db = getFirestore();
       const colRef = collection(db, 'UsersData', phone, 'Fabrices');
 
+      // Images are already uploaded and stored as URLs in form.images
       const payload = {
         ...form,
         pricePerMeter: parseFloat(form.pricePerMeter) || 0,
@@ -252,6 +248,8 @@ export default function FabricInventory({ navigation }) {
     } catch (e) {
       console.error('Save error:', e);
       Alert.alert('Error', 'Failed to save fabric.');
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -403,9 +401,10 @@ export default function FabricInventory({ navigation }) {
                 {form.images.length < 3 && (
                   <TouchableOpacity
                     style={[styles.uploadBox, { borderColor: colors.primary, backgroundColor: colors.highlightCard }]}
-                    onPress={pickImages}
+                    onPress={handleAddImage}
+                    disabled={imageUploading}
                   >
-                    {uploading ? (
+                    {imageUploading ? (
                       <ActivityIndicator color={colors.primary} />
                     ) : (
                       <Text style={{ fontSize: 24, color: colors.primary }}>+</Text>
@@ -495,8 +494,13 @@ export default function FabricInventory({ navigation }) {
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: colors.primary }]}
                 onPress={handleSave}
+                disabled={uploading}
               >
-                <Text style={styles.primaryButtonText}>{isEditing ? 'Update Fabric' : 'Save Fabric'}</Text>
+                {uploading ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>{isEditing ? 'Update Fabric' : 'Save Fabric'}</Text>
+                )}
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -815,3 +819,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 });
+
+
+//there is issue related to stored images in supabase and firebase will fix soon

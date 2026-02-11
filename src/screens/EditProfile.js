@@ -59,7 +59,11 @@ export default function EditProfile({ navigation }) {
     phone: '',
     address: '',
   });
-  const [loading, setLoading] = useState(false);
+
+  // Split loading states to prevent shared loaders
+  const [imageLoading, setImageLoading] = useState(false);
+  const [updateLoading, setUpdateLoading] = useState(false);
+
   const [initialLoading, setInitialLoading] = useState(true);
   const [modalData, setModalData] = useState({ visible: false, title: '', message: '', type: 'info' });
 
@@ -126,10 +130,15 @@ export default function EditProfile({ navigation }) {
   const handleImageUpload = async () => {
     try {
       const session = await getUserSession();
-      setLoading(true);
+      setImageLoading(true);
 
       // Upload logic preserved
       const result = await uploadImageToSupabase(session.phone, session.role);
+
+      // Check if user cancelled or no result returned
+      if (!result || result.didCancel) {
+        return;
+      }
 
       if (result?.publicUrl) {
         // Optimistic Update
@@ -145,7 +154,7 @@ export default function EditProfile({ navigation }) {
       console.error('Image Upload Error:', error);
       showAlert('Upload Failed', 'Could not upload image. Please check your connection.', 'error');
     } finally {
-      setLoading(false);
+      setImageLoading(false);
     }
   };
 
@@ -156,7 +165,7 @@ export default function EditProfile({ navigation }) {
     }
 
     try {
-      setLoading(true);
+      setUpdateLoading(true);
       const session = await getUserSession();
       const db = getFirestore();
       const userDocRef = doc(db, 'UsersData', session.phone);
@@ -173,7 +182,7 @@ export default function EditProfile({ navigation }) {
       console.error('Update Error:', error);
       showAlert('Error', 'Could not update profile. Please try again.', 'error');
     } finally {
-      setLoading(false);
+      setUpdateLoading(false);
     }
   };
 
@@ -217,11 +226,10 @@ export default function EditProfile({ navigation }) {
             <View style={[styles.avatarWrapper, { shadowColor: colors.primary }]}>
               <TouchableOpacity
                 style={[styles.avatarContainer, { borderColor: colors.card, backgroundColor: colors.card }]}
-                onPress={handleImageUpload}
-                disabled={loading}
+                disabled={imageLoading || updateLoading}
                 activeOpacity={0.8}
               >
-                {loading ? (
+                {imageLoading ? (
                   <ActivityIndicator color={colors.primary} size="small" />
                 ) : (
                   <Image
@@ -234,7 +242,7 @@ export default function EditProfile({ navigation }) {
               <TouchableOpacity
                 style={[styles.editBadge, { backgroundColor: colors.primary, borderColor: colors.card }]}
                 onPress={handleImageUpload}
-                disabled={loading}
+                disabled={imageLoading || updateLoading}
               >
                 <Image
                   source={require('../Resource/edit.png')}
@@ -326,10 +334,10 @@ export default function EditProfile({ navigation }) {
             <TouchableOpacity
               style={[styles.primaryButton, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
               onPress={handleProfileUpdate}
-              disabled={loading}
+              disabled={imageLoading || updateLoading}
               activeOpacity={0.8}
             >
-              {loading ? (
+              {updateLoading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text style={styles.primaryButtonText}>Save Changes</Text>

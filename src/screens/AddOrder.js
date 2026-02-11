@@ -30,6 +30,7 @@ import {
   getDoc,
 } from '@react-native-firebase/firestore';
 import { useFocusEffect } from '@react-navigation/native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { getUserSession } from '../Components/getUserSession';
 import normalizePhone from '../Components/normalizePhone';
 import formatDateTime from '../Components/formateDateTime';
@@ -171,6 +172,11 @@ const AddOrder = ({ navigation, route }) => {
   const [orderTypeBottom, setOrderTypeBottom] = useState(null);
   const [costList, setCostList] = useState([]);
 
+  // Urgent Date Picker State
+  const [urgentDate, setUrgentDate] = useState(new Date());
+  const [showDatePicker, setShowDatePicker] = useState(false);
+  const [datePickerMode, setDatePickerMode] = useState('date');
+
   // Design Template
   const [designTypeName, setDesignTypeName] = useState('Select Design');
   const [designTypeData, setDesignTypeData] = useState([]);
@@ -234,6 +240,9 @@ const AddOrder = ({ navigation, route }) => {
     setOrderTypeTop('Normal');
     setOrderTypeBottom(null); // Will be set to default in init if costList exists
 
+    setUrgentDate(new Date());
+    setShowDatePicker(false);
+
     setDesignTypeName('Select Design');
     setOrderItems([]);
 
@@ -292,6 +301,14 @@ const AddOrder = ({ navigation, route }) => {
       const snapshot = await getDocsSmart(colRef);
 
       const costs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      // Sort costs alphabetically by type (A-Z)
+      costs.sort((a, b) => {
+        const typeA = (a.type || '').toString().toLowerCase();
+        const typeB = (b.type || '').toString().toLowerCase();
+        return typeA.localeCompare(typeB);
+      });
+
       setCostList(costs);
       return costs;
     } catch (e) {
@@ -344,6 +361,10 @@ const AddOrder = ({ navigation, route }) => {
     setOrderTypeTop(order.orderType || 'Normal');
     setOrderTypeBottom(order.orderTypeBottom || null);
     setAdditionalInstructions(order.additionalInstructions || '');
+
+    if (order.orderType === 'Urgent' && order.completeAt) {
+      setUrgentDate(new Date(order.completeAt));
+    }
 
     if (order.design) {
       setDesignTypeName(order.design.designType || 'Custom');
@@ -465,6 +486,43 @@ const AddOrder = ({ navigation, route }) => {
     return { measurements: measurementRows, garmentFeatures };
   };
 
+  const handlePrioritySelect = (type) => {
+    if (type === 'Normal') {
+      setOrderTypeTop('Normal');
+    } else {
+      // Urgent
+      if (Platform.OS === 'ios') {
+        setDatePickerMode('datetime');
+      } else {
+        setDatePickerMode('date');
+      }
+      setShowDatePicker(true);
+    }
+  };
+
+  const onDateChange = (event, selectedDate) => {
+    if (Platform.OS === 'android') {
+      if (event.type === 'dismissed') {
+        setShowDatePicker(false);
+        return;
+      }
+      const currentDate = selectedDate || urgentDate;
+      setShowDatePicker(false);
+      setUrgentDate(currentDate);
+
+      if (datePickerMode === 'date') {
+        setDatePickerMode('time');
+        setTimeout(() => setShowDatePicker(true), 100);
+      } else {
+        setOrderTypeTop('Urgent');
+      }
+    } else {
+      // iOS
+      const currentDate = selectedDate || urgentDate;
+      setUrgentDate(currentDate);
+    }
+  };
+
   const handleAddAnotherItem = () => {
     if (!validateForm()) return;
 
@@ -483,6 +541,7 @@ const AddOrder = ({ navigation, route }) => {
       additionalInstructions,
       measurements: measurementFields,
       garmentFeatures: designData.garmentFeatures,
+      completeAt: orderTypeTop === 'Urgent' ? urgentDate : 0,
     };
 
     setOrderItems([...orderItems, newItem]);
@@ -542,7 +601,7 @@ const AddOrder = ({ navigation, route }) => {
         },
         Status: 'pending',
         orderAt: formatDateTime(),
-        completeAt: 0,
+        completeAt: orderTypeTop === 'Urgent' ? urgentDate : 0,
         AmountStatus: { Paid: 0, unPaid: 0 },
       };
 
@@ -579,7 +638,7 @@ const AddOrder = ({ navigation, route }) => {
           },
           Status: 'pending',
           orderAt: formatDateTime(),
-          completeAt: 0,
+          completeAt: item.completeAt || 0,
           AmountStatus: { Paid: 0, unPaid: 0 },
         }));
 
@@ -877,7 +936,7 @@ const AddOrder = ({ navigation, route }) => {
                     <View style={styles.row}>
                       {['Normal', 'Urgent'].map(t => (
                         <TouchableOpacity key={t}
-                          onPress={() => setOrderTypeTop(t)}
+                          onPress={() => handlePrioritySelect(t)}
                           style={[styles.typeBtn, {
                             backgroundColor: orderTypeTop === t ? colors.primary : colors.inputBg,
                             borderColor: orderTypeTop === t ? colors.primary : colors.border
@@ -887,14 +946,22 @@ const AddOrder = ({ navigation, route }) => {
                         </TouchableOpacity>
                       ))}
                     </View>
+                    {orderTypeTop === 'Urgent' && (
+                      <Text style={{ color: colors.primary, marginTop: 6, textAlign: "center", fontSize: 13, fontWeight: '500' }}>
+                        Completion: {urgentDate.toLocaleString()}
+                      </Text>
+                    )}
 
                     <Text style={[styles.label, { color: colors.text, marginTop: 10 }]}>Cost Type</Text>
-                    <View style={[styles.row, { flexWrap: 'wrap' }]}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                       {costList.map(c => (
                         <TouchableOpacity key={c.id}
                           onPress={() => setOrderTypeBottom(c.type)}
                           style={[styles.typeBtn, {
-                            width: '30%', marginBottom: 8,
+                            flex: 0,
+                            width: '31%',
+                            marginHorizontal: 0,
+                            marginBottom: 8,
                             backgroundColor: orderTypeBottom === c.type ? colors.primary : colors.inputBg,
                             borderColor: orderTypeBottom === c.type ? colors.primary : colors.border
                           }]}
@@ -962,6 +1029,41 @@ const AddOrder = ({ navigation, route }) => {
           </View>
         </View>
       </Modal>
+
+      {/* --- DATE PICKER MODAL FOR IOS --- */}
+      {showDatePicker && Platform.OS === 'ios' && (
+        <Modal transparent animationType="fade" visible={showDatePicker} onRequestClose={() => setShowDatePicker(false)}>
+          <View style={styles.modalOverlay}>
+            <View style={[styles.alertContent, { backgroundColor: colors.card, paddingBottom: 16 }]}>
+              <Text style={[styles.modalTitle, { color: colors.text, marginBottom: 16 }]}>Select Completion Time</Text>
+              <DateTimePicker
+                value={urgentDate}
+                mode="datetime"
+                display="spinner"
+                onChange={onDateChange}
+                textColor={colors.text}
+                style={{ width: '100%', height: 180 }}
+              />
+              <TouchableOpacity
+                style={[styles.modalButton, { backgroundColor: colors.primary, width: '100%', marginTop: 16 }]}
+                onPress={() => { setShowDatePicker(false); setOrderTypeTop('Urgent'); }}
+              >
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Confirm</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* --- DATE PICKER FOR ANDROID --- */}
+      {showDatePicker && Platform.OS === 'android' && (
+        <DateTimePicker
+          value={urgentDate}
+          mode={datePickerMode}
+          display="default"
+          onChange={onDateChange}
+        />
+      )}
 
       <FeedbackModal
         visible={feedback.visible}

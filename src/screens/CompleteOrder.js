@@ -16,6 +16,7 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Platform,
+  Switch,
 } from 'react-native';
 import {
   getFirestore,
@@ -81,6 +82,12 @@ const CompleteOrder = ({ navigation }) => {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderAmounts, setOrderAmounts] = useState([]);
   const [expandedOrders, setExpandedOrders] = useState({}); // Track expanded items
+
+  // Receiver State
+  const [isReceiverDifferent, setIsReceiverDifferent] = useState(false);
+  const [receiverName, setReceiverName] = useState('');
+  const [receiverPhone, setReceiverPhone] = useState('');
+  const [receiverAddress, setReceiverAddress] = useState('');
 
   // Financials
   const [discount, setDiscount] = useState('');
@@ -288,6 +295,12 @@ const CompleteOrder = ({ navigation }) => {
     setDiscount('');
     setExpandedOrders({});
 
+    // Reset Receiver State
+    setIsReceiverDifferent(false);
+    setReceiverName('');
+    setReceiverPhone('');
+    setReceiverAddress('');
+
     const initialAmounts = (item.orders || []).map(order => {
       const label = order.orderTypeBottom?.toLowerCase();
 
@@ -380,6 +393,12 @@ const CompleteOrder = ({ navigation }) => {
       return;
     }
 
+    // Validate Receiver Info if enabled
+    if (isReceiverDifferent && !receiverName.trim()) {
+      Alert.alert('Error', 'Please enter the receiver\'s name.');
+      return;
+    }
+
     setModalVisible(false);
     setTimeout(() => setRecipModel(true), 300);
   };
@@ -393,9 +412,14 @@ const CompleteOrder = ({ navigation }) => {
         result: 'tmpfile'
       });
 
+      let msg = `Hello ${selectedOrder?.name}, here is your invoice from ${shopName || 'PrimeTailor App'}.`;
+      if (isReceiverDifferent && receiverName) {
+        msg += `\n\nOrder received by: ${receiverName} (${receiverPhone})`;
+      }
+
       const shareOptions = {
         title: 'Invoice',
-        message: `Hello ${selectedOrder?.name}, here is your invoice from ${shopName || 'PrimeTailor App'}.`,
+        message: msg,
         url: uri,
         social: Share.Social.WHATSAPP,
         whatsAppNumber: selectedOrder?.phone // Auto-fill number if possible
@@ -457,12 +481,19 @@ const CompleteOrder = ({ navigation }) => {
           // Apply discount to the paid amount if applicable
           const finalPaid = Math.max(enteredPaid - discountPerItem, 0);
 
+          const receiverInfo = isReceiverDifferent ? {
+            name: receiverName,
+            phone: receiverPhone,
+            address: receiverAddress
+          } : null;
+
           return {
             ...order,
             Status: 'Finished',
             AmountStatus: { Paid: finalPaid, Unpaid: enteredUnpaid },
             completeAt: formatDateTime(),
-            discountApplied: discountPerItem.toFixed(2)
+            discountApplied: discountPerItem.toFixed(2),
+            receivedBy: receiverInfo
           };
         }
         return order;
@@ -683,7 +714,9 @@ const CompleteOrder = ({ navigation }) => {
             style={styles.bottomSheetBackdrop}
             onPress={() => setModalVisible(false)}
             activeOpacity={1}
-          />
+          >
+            <View />
+          </TouchableOpacity>
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
             <View style={[styles.dragIndicator, { backgroundColor: colors.dragIndicator }]} />
 
@@ -762,6 +795,49 @@ const CompleteOrder = ({ navigation }) => {
                   </View>
                 )}
               </View>
+
+              {/* Receiver Details Section */}
+              <View style={[styles.receiverContainer, { borderTopColor: colors.divider }]}>
+                <View style={styles.switchRow}>
+                  <Text style={[styles.totalLabel, { color: colors.text }]}>Received by another person?</Text>
+                  <Switch
+                    value={isReceiverDifferent}
+                    onValueChange={setIsReceiverDifferent}
+                    trackColor={{ false: "#767577", true: colors.primary }}
+                    thumbColor={isReceiverDifferent ? "#fff" : "#f4f3f4"}
+                  />
+                </View>
+                {isReceiverDifferent && (
+                  <View style={styles.receiverInputs}>
+                    <Text style={[styles.totalLabel, { color: colors.text }]}>Name</Text>
+                    <TextInput
+                      placeholder="Receiver Name"
+                      value={receiverName}
+                      onChangeText={setReceiverName}
+                      style={[styles.inputField, { borderColor: colors.border, backgroundColor: colors.inputBg, color: colors.text, marginBottom: 8 }]}
+                      placeholderTextColor={colors.placeholder}
+                    />
+                    <Text style={[styles.totalLabel, { color: colors.text }]}>Phone</Text>
+                    <TextInput
+                      placeholder="Receiver Phone"
+                      value={receiverPhone}
+                      onChangeText={setReceiverPhone}
+                      keyboardType="phone-pad"
+                      style={[styles.inputField, { borderColor: colors.border, backgroundColor: colors.inputBg, color: colors.text, marginBottom: 8 }]}
+                      placeholderTextColor={colors.placeholder}
+                    />
+                    <Text style={[styles.totalLabel, { color: colors.text }]}>Address (Optional)</Text>
+                    <TextInput
+                      placeholder="Receiver Address (Optional)"
+                      value={receiverAddress}
+                      onChangeText={setReceiverAddress}
+                      style={[styles.inputField, { borderColor: colors.border, backgroundColor: colors.inputBg, color: colors.text }]}
+                      placeholderTextColor={colors.placeholder}
+                    />
+                  </View>
+                )}
+              </View>
+
             </ScrollView>
 
             {/* Fixed Action Button */}
@@ -790,7 +866,9 @@ const CompleteOrder = ({ navigation }) => {
             style={styles.bottomSheetBackdrop}
             onPress={() => setRecipModel(false)}
             activeOpacity={1}
-          />
+          >
+            <View />
+          </TouchableOpacity>
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
             <View style={[styles.dragIndicator, { backgroundColor: colors.dragIndicator }]} />
 
@@ -817,6 +895,15 @@ const CompleteOrder = ({ navigation }) => {
                   <Text style={{ fontSize: 16, fontWeight: 'bold', color: '#000' }}>Customer: {selectedOrder?.name}</Text>
                   <Text style={{ fontSize: 14, color: '#444' }}>Phone: {selectedOrder?.phone}</Text>
                 </View>
+
+                {/* Receiver Info (If Applicable) */}
+                {isReceiverDifferent && receiverName ? (
+                  <View style={{ marginBottom: 20, borderBottomWidth: 1, borderBottomColor: '#EEE', paddingBottom: 10 }}>
+                    <Text style={{ fontSize: 14, fontWeight: 'bold', color: '#000' }}>Received By: {receiverName}</Text>
+                    <Text style={{ fontSize: 12, color: '#444' }}>Phone: {receiverPhone}</Text>
+                    {receiverAddress ? <Text style={{ fontSize: 12, color: '#444' }}>Address/ID: {receiverAddress}</Text> : null}
+                  </View>
+                ) : null}
 
                 {/* Items Table */}
                 <View style={{ marginBottom: 20 }}>
@@ -954,7 +1041,7 @@ const styles = StyleSheet.create({
   // Inputs inside Modal
   inputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
   inputLabel: { width: 50, fontSize: 14, fontWeight: '600' },
-  inputField: { flex: 1, borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10, fontSize: 14 },
+  inputField: { flex: 1, borderRadius: 6, borderWidth: 1, paddingVertical: 10, paddingHorizontal: 10, fontSize: 14 },
 
   // Totals
   totalsContainer: { marginTop: 10, paddingTop: 10, borderTopWidth: 1 },
@@ -962,6 +1049,11 @@ const styles = StyleSheet.create({
   totalLabel: { fontSize: 14, fontWeight: '600' },
   totalValue: { fontSize: 16, fontWeight: 'bold' },
   discountInput: { width: 100, borderWidth: 1, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 8, textAlign: 'right', fontSize: 14 },
+
+  // Receiver Section
+  receiverContainer: { marginTop: 10, paddingTop: 10, borderTopWidth: 1 },
+  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  receiverInputs: { marginTop: 5 },
 
   // Action Button
   primaryButton: { borderRadius: 10, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 4, marginTop: 10 },
