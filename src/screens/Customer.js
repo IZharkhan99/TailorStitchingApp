@@ -294,8 +294,8 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
     }
     try {
       const result = await uploadImageToSupabase(phone, 'CustomerImages');
-      if (result?.publicUrl) {
-        setImage(result.publicUrl);
+      if (result[0]?.publicUrl) {
+        setImage(result[0].publicUrl);
       } else {
         showFeedback('Upload Failed', 'Could not upload image.', 'error');
       }
@@ -850,6 +850,7 @@ const Customer = ({ navigation }) => {
 
   // --- ON-DEMAND DATA FETCHING ---
   const handleOpenCustomerDetails = async (customer) => {
+    console.log("------------------------- Customer Profile Rendering -------------------------")
     setSelectedCustomer(customer);
 
     try {

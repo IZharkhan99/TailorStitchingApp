@@ -19,21 +19,25 @@ import {
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
-import { db } from '../Firebase/FirebaseConfig';
+import { getApp } from '@react-native-firebase/app';
 import {
+  getFirestore,
   collection,
   doc,
   getDoc,
+  getDocFromCache,
+  getDocFromServer,
   updateDoc,
   getDocsFromCache,
-  getDocsFromServer
-} from 'firebase/firestore';
+  getDocsFromServer,
+  query,
+  where,
+  getDocs
+} from '@react-native-firebase/firestore';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 
 // Enable LayoutAnimation for Android
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
+// Note: setLayoutAnimationEnabledExperimental is a no-op in the New Architecture
 
 const { width, height } = Dimensions.get('window');
 
@@ -74,19 +78,21 @@ export default function CustomerDashboard() {
   const [ratingModalVisible, setRatingModalVisible] = useState(false);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [selectedTailor, setSelectedTailor] = useState(null);
+  const [selectedRatingOrder, setSelectedRatingOrder] = useState(null);
   const [selectedRating, setSelectedRating] = useState(0);
   const [showRateBtn, setShowRateBtn] = useState(false);
+  const [ratingLoading, setRatingLoading] = useState(false);
   const [unpaidDetails, setUnpaidDetails] = useState([]);
 
   // --- INITIALIZATION ---
   useFocusEffect(
     useCallback(() => {
-      initializeDashboard();
+      initializeDashboard(true);
     }, [])
   );
 
   const initializeDashboard = async (forceRefresh = false) => {
-    if (!forceRefresh) setLoading(true);
+    if (pendingOrders.length === 0) setLoading(true);
     try {
       await fetchCustomerData(forceRefresh);
     } catch (error) {
@@ -114,6 +120,19 @@ export default function CustomerDashboard() {
     }
   };
 
+  const parseDate = (dateVal) => {
+    if (!dateVal) return null;
+    if (dateVal.seconds) return new Date(dateVal.seconds * 1000);
+    if (typeof dateVal === 'string') {
+      const parts = dateVal.split(/[\s/:]+/);
+      if (parts.length >= 3) {
+        // Assume DD/MM/YYYY
+        return new Date(parts[2], parts[1] - 1, parts[0]);
+      }
+    }
+    return new Date(dateVal);
+  };
+
   // --- DATA LOGIC ---
   const extractAmountStatus = (amountStatus) => {
     if (!amountStatus || typeof amountStatus !== 'object') return { paid: 0, unpaid: 0, hasAmountStatus: false };
@@ -122,68 +141,115 @@ export default function CustomerDashboard() {
     return { paid, unpaid, hasAmountStatus: paid > 0 || unpaid > 0 };
   };
 
-  const fetchCustomerData = async (forceRefresh) => {
+  const fetchCustomerData = async (forceRefresh = false) => {
     try {
+      const app = getApp();
+      const db = getFirestore(app);
       const session = await getUserSession();
       const phone = session?.phone;
       if (!phone) return;
 
-      const usersRef = collection(db, 'UsersData');
-      const usersSnap = await fetchWithCacheStrategy(usersRef, forceRefresh);
+      const now = new Date();
+      const currentMonth = now.getMonth();
+      const currentYear = now.getFullYear();
 
-      const tailorsDocs = usersSnap.docs.filter(d => d.data()?.Role === 'Tailor');
+      const usersRef = collection(db, 'UsersData');
+      const tailorsQuery = query(usersRef, where('Role', '==', 'Tailor'));
+
+      let tailorsDocsSnapshot;
+      if (forceRefresh) {
+        tailorsDocsSnapshot = await getDocsFromServer(tailorsQuery);
+      } else {
+        try {
+          tailorsDocsSnapshot = await getDocsFromCache(tailorsQuery);
+        } catch (e) {
+          tailorsDocsSnapshot = await getDocsFromServer(tailorsQuery);
+        }
+        if (!tailorsDocsSnapshot || tailorsDocsSnapshot.empty) {
+          tailorsDocsSnapshot = await getDocsFromServer(tailorsQuery);
+        }
+      }
+
+      const tailorsDocs = tailorsDocsSnapshot.docs;
 
       const customerOrders = [];
       const unpaidList = [];
       let totalUnpaid = 0;
       let totalThisMonth = 0;
-      const now = new Date();
-      const currentMonth = now.getMonth();
-      const currentYear = now.getFullYear();
-      const currentMonthStr = now.toISOString().slice(0, 7);
-      let canRate = false;
 
       for (const tailorDoc of tailorsDocs) {
         const tailorPhone = tailorDoc.id;
         const tData = tailorDoc.data();
 
-        const orderDocRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', phone);
-        const orderDocSnap = await getDoc(orderDocRef).catch(() => null);
+        const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', phone);
 
-        if (!orderDocSnap || !orderDocSnap.exists()) continue;
+        let orderSnap;
+        if (forceRefresh) {
+          orderSnap = await getDocFromServer(orderRef);
+        } else {
+          try {
+            orderSnap = await getDocFromCache(orderRef);
+          } catch (e) {
+            orderSnap = await getDocFromServer(orderRef);
+          }
+          if (!orderSnap.exists) {
+            orderSnap = await getDocFromServer(orderRef);
+          }
+        }
 
-        const docData = orderDocSnap.data();
-        const allOrders = Array.isArray(docData.orders) ? docData.orders : [];
+        if (!orderSnap.exists) continue;
+
+        const orderDocData = orderSnap.data();
+        const allOrders = orderDocData.orders || [];
         const filteredOrders = [];
         let tailorUnpaid = 0;
+        let latestUnratedFinished = null;
 
         for (const order of allOrders) {
-          const { unpaid } = extractAmountStatus(order?.AmountStatus);
-          if (!order?.Status) continue;
-
-          const status = order.Status.toLowerCase();
-          if (['pending', 'inprocess', 'complete'].includes(status) || (status === 'finished' && unpaid > 0)) {
-            filteredOrders.push(order);
-          }
-
-          if (unpaid > 0) {
-            totalUnpaid += unpaid;
+          const unpaid = Number(order?.AmountStatus?.Unpaid || 0);
+          if (unpaid > 0) { // Only add to tailorUnpaid if there's an actual unpaid amount
             tailorUnpaid += unpaid;
           }
 
-          let orderDate = null;
-          if (order.orderAt?.seconds) {
-            orderDate = new Date(order.orderAt.seconds * 1000);
-          } else if (typeof order.orderAt === 'string') {
-            const parts = order.orderAt.split(/[\s/:]+/);
-            if (parts.length >= 3) {
-              orderDate = new Date(parts[2], parts[1] - 1, parts[0]);
+          const status = (order?.Status || '').toLowerCase();
+          const orderDate = parseDate(order?.orderAt);
+          const completeDate = parseDate(order?.completeAt);
+
+          // --- UPDATED FILTERING ---
+          // Keep orders if:
+          // 1. They are not finished (pending, inprocess, complete)
+          // 2. They are finished but have unpaid balance
+          // For finished + unrated + no unpaid: only keep the LATEST one
+
+          if (['pending', 'inprocess', 'complete'].includes(status)) {
+            filteredOrders.push(order);
+          } else if (status === 'finished') {
+            if (unpaid > 0) {
+              // Always show finished orders with unpaid dues
+              filteredOrders.push(order);
+            } else if (!order?.isRated) {
+              // Track latest unrated finished order (no unpaid)
+              // Compare by completeAt or orderAt to find the most recent
+              if (!latestUnratedFinished) {
+                latestUnratedFinished = order;
+              } else {
+                const currentDate = parseDate(order?.completeAt || order?.orderAt);
+                const latestDate = parseDate(latestUnratedFinished.completeAt || latestUnratedFinished.orderAt);
+                if (currentDate && latestDate && currentDate > latestDate) {
+                  latestUnratedFinished = order;
+                }
+              }
             }
           }
 
           if (orderDate && orderDate.getMonth() === currentMonth && orderDate.getFullYear() === currentYear) {
             totalThisMonth++;
           }
+        }
+
+        // Add only the most recent unrated finished order (if any)
+        if (latestUnratedFinished) {
+          filteredOrders.push(latestUnratedFinished);
         }
 
         if (filteredOrders.length > 0) {
@@ -203,17 +269,16 @@ export default function CustomerDashboard() {
             phone: tailorPhone
           });
         }
-
-        const ratings = tData.Ratings || [];
-        const alreadyRated = ratings.some(r => r.CustomerId === phone && r.Month === currentMonthStr);
-        if (!alreadyRated && filteredOrders.length > 0) canRate = true;
+        totalUnpaid += tailorUnpaid; // Accumulate total unpaid across all tailors
       }
-
+      console.log("--------------->>>>", JSON.stringify(customerOrders));
       setPendingOrders(customerOrders);
       setUnpaidDetails(unpaidList);
       setRemainingBalance(totalUnpaid);
       setOrdersThisMonthCount(totalThisMonth);
-      setShowRateBtn(canRate);
+      // Determine if any order in common list needs rating
+      const hasUnrated = customerOrders.some(c => c.orders.some(o => o.Status?.toLowerCase() === 'finished' && !o.isRated));
+      setShowRateBtn(hasUnrated);
 
       if (totalUnpaid > 0 && forceRefresh) {
         setPaymentModalVisible(true);
@@ -240,7 +305,7 @@ export default function CustomerDashboard() {
 
   const renderStatusPill = (order) => {
     const status = (order?.Status || '').toLowerCase();
-    const { unpaid } = extractAmountStatus(order?.AmountStatus);
+    const unpaid = Number(order.AmountStatus?.Unpaid || 0); // Directly access unpaid
     let label = 'Unknown';
     let color = colors.subText;
 
@@ -248,7 +313,7 @@ export default function CustomerDashboard() {
     else if (status === 'inprocess') { label = '🔧 In Process'; color = colors.primary; }
     else if (status === 'complete') { label = '✅ Completed'; color = colors.success; }
     else if (status === 'finished') {
-      label = unpaid > 0 ? '📦 Delivered (Due)' : '🎉 Paid & Delivered';
+      label = unpaid > 0 ? '📦 Delivered (Dues)' : '🎉 Paid & Delivered';
       color = colors.subText;
     }
 
@@ -260,32 +325,64 @@ export default function CustomerDashboard() {
   };
 
   const submitRating = async () => {
-    if (!selectedTailor || selectedRating === 0) return;
+    if (!selectedRatingOrder || selectedRating === 0) return;
+    setRatingLoading(true);
     try {
+      const app = getApp();
+      const db = getFirestore(app);
       const session = await getUserSession();
-      const tailorRef = doc(db, 'UsersData', selectedTailor.tailorPhone);
+      const phone = session?.phone;
+      const tailorPhone = selectedRatingOrder.tailorPhone;
+      const tailorRef = doc(db, 'UsersData', tailorPhone);
       const tailorSnap = await getDoc(tailorRef);
 
       if (!tailorSnap.exists()) return;
 
+      const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', phone);
+      const orderSnap = await getDoc(orderRef);
+
+      if (!orderSnap.exists()) return;
+
+      // 1. Update the order in PlaceOrders
+      const orderDocData = orderSnap.data();
+      const updatedOrdersArray = (orderDocData.orders || []).map(o => {
+        if (o.id === selectedRatingOrder.id) {
+          return { ...o, isRated: true, rating: selectedRating };
+        }
+        return o;
+      });
+
+      await updateDoc(orderRef, { orders: updatedOrdersArray });
+
+      // 2. Update the Tailor's average rating AND totalStars/ratingCount
       const currentMonth = new Date().toISOString().slice(0, 7);
       const data = tailorSnap.data();
       const currentRatings = data.Ratings || [];
 
-      const newRating = { CustomerId: session.phone, Rate: selectedRating, Month: currentMonth };
+      const newRating = { CustomerId: phone, Rate: selectedRating, Month: currentMonth, OrderId: selectedRatingOrder.id };
       const updatedRatings = [...currentRatings, newRating];
-      const avgRate = updatedRatings.reduce((sum, r) => sum + r.Rate, 0) / updatedRatings.length;
+
+      const totalStars = (data.totalStars || 0) + selectedRating;
+      const ratingCount = (data.ratingCount || 0) + 1;
+      const avgRate = totalStars / ratingCount;
 
       await updateDoc(tailorRef, {
         Ratings: updatedRatings,
+        totalStars: totalStars,
+        ratingCount: ratingCount,
         avgRate: Math.min(5, Math.round(avgRate * 10) / 10),
       });
 
-      Alert.alert('Success', 'Tailor rated successfully!');
+      Alert.alert('Success', 'Order rated successfully!');
       setRatingModalVisible(false);
-      setShowRateBtn(false);
+      setSelectedRating(0);
+      setSelectedRatingOrder(null);
+      initializeDashboard(true);
     } catch (e) {
+      console.error(e);
       Alert.alert('Error', 'Failed to submit rating');
+    } finally {
+      setRatingLoading(false);
     }
   };
 
@@ -342,26 +439,22 @@ export default function CustomerDashboard() {
           </View>
         </View>
 
-        {/* 2. RATE ACTION */}
-        {showRateBtn && pendingOrders.length > 0 && (
-          <TouchableOpacity
-            style={[styles.actionBtn, { backgroundColor: colors.primary, shadowColor: colors.shadow }]}
-            onPress={() => { setSelectedTailor(pendingOrders[0]); setRatingModalVisible(true); }}
-            activeOpacity={0.9}
-          >
-            <Text style={styles.actionBtnText}>★ Rate Your Recent Experience</Text>
-          </TouchableOpacity>
-        )}
-
-        {/* 3. ORDER LIST */}
+        {/* 2. ORDER LIST */}
         <Text style={[styles.sectionHeader, { color: colors.subText }]}>CURRENT ORDERS</Text>
 
-        {loading && <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 20 }} />}
+        {loading && <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 20 }} />}
 
         {!loading && pendingOrders.length === 0 ? (
-          <View style={[styles.emptyState, { backgroundColor: colors.card }]}>
-            <Text style={{ fontSize: 40, marginBottom: 10 }}>📦</Text>
-            <Text style={{ color: colors.subText, fontSize: 16 }}>No active orders found.</Text>
+          <View style={[styles.emptyState, { backgroundColor: colors.card, padding: 30 }]}>
+            <Text style={{ fontSize: 60, marginBottom: 20 }}>👔</Text>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>No Orders Yet</Text>
+            <Text style={[styles.emptySub, { color: colors.subText }]}>Ready to get something stitched? Discover professional tailors around you.</Text>
+            <TouchableOpacity
+              style={[styles.discoverBtn, { backgroundColor: colors.primary }]}
+              onPress={() => navigation.navigate('Tailor')}
+            >
+              <Text style={styles.discoverBtnText}>Explore Tailors</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           pendingOrders.map((item, index) => {
@@ -417,6 +510,23 @@ export default function CustomerDashboard() {
                         {order.additionalInstructions ? (
                           <Text style={{ color: colors.subText, fontStyle: 'italic', fontSize: 12, marginTop: 4 }}>"{order.additionalInstructions}"</Text>
                         ) : null}
+
+                        {/* --- RATE NOW BUTTON --- */}
+                        {order.Status?.toLowerCase() === 'finished' && (
+                          <TouchableOpacity
+                            style={[styles.miniRateBtn, { backgroundColor: order.isRated ? colors.success + '20' : colors.warning }]}
+                            onPress={() => {
+                              if (order.isRated) return;
+                              setSelectedRatingOrder({ ...order, tailorPhone: item.tailorPhone, tailorShopName: item.tailorShopName });
+                              setRatingModalVisible(true);
+                            }}
+                            activeOpacity={order.isRated ? 1 : 0.7}
+                          >
+                            <Text style={[styles.miniRateBtnText, { color: order.isRated ? colors.success : '#FFF' }]}>
+                              {order.isRated ? `Rated ★ ${order.rating}` : '★ Rate Now'}
+                            </Text>
+                          </TouchableOpacity>
+                        )}
                       </View>
                     ))}
                   </View>
@@ -483,9 +593,9 @@ export default function CustomerDashboard() {
               <Text style={{ fontSize: 32 }}>⭐</Text>
             </View>
 
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Rate Service</Text>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Rate Order</Text>
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
-              How was your experience with {selectedTailor?.tailorShopName}?
+              How was your experience with {selectedRatingOrder?.tailorShopName} for your {selectedRatingOrder?.clothType} order?
             </Text>
 
             <View style={styles.starContainer}>
@@ -504,18 +614,22 @@ export default function CustomerDashboard() {
                 <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: selectedRating > 0 ? colors.primary : colors.border, flex: 1, marginLeft: 8 }]}
+                style={[styles.modalButton, { backgroundColor: selectedRating > 0 && !ratingLoading ? colors.primary : colors.border, flex: 1, marginLeft: 8 }]}
                 onPress={submitRating}
-                disabled={selectedRating === 0}
+                disabled={selectedRating === 0 || ratingLoading}
               >
-                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Submit</Text>
+                {ratingLoading ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Submit</Text>
+                )}
               </TouchableOpacity>
             </View>
           </View>
         </View>
       </Modal>
 
-    </SafeAreaView>
+    </SafeAreaView >
   );
 }
 
@@ -563,7 +677,11 @@ const styles = StyleSheet.create({
 
   // Section
   sectionHeader: { fontSize: 13, fontWeight: '700', marginBottom: 16, marginTop: 10, letterSpacing: 1.2, textTransform: 'uppercase' },
-  emptyState: { padding: 40, alignItems: 'center', borderRadius: 20, justifyContent: 'center' },
+  emptyState: { padding: 40, alignItems: 'center', borderRadius: 24, justifyContent: 'center', marginTop: 10 },
+  emptyTitle: { fontSize: 24, fontWeight: '800', marginBottom: 10 },
+  emptySub: { fontSize: 16, textAlign: 'center', marginBottom: 30, lineHeight: 24, paddingHorizontal: 20 },
+  discoverBtn: { paddingHorizontal: 32, paddingVertical: 16, borderRadius: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 4 },
+  discoverBtnText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
 
   // Buttons & Badge
   actionBtn: { borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginBottom: 24, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 4 },
@@ -571,6 +689,35 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10 },
   pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
   pillText: { fontSize: 11, fontWeight: '700' },
+
+  // Pending Ratings
+  ratingCard: {
+    width: 200,
+    borderRadius: 16,
+    padding: 12,
+    marginRight: 16,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  ratingCardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  ratingTailorImg: { width: 36, height: 36, borderRadius: 18, marginRight: 10, backgroundColor: '#eee' },
+  ratingTailorName: { fontSize: 14, fontWeight: '700' },
+  rateTag: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
+
+  miniRateBtn: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    //shadowOffset: { width: 0, height: 2 },
+    //shadowOpacity: 0.1,
+    //shadowRadius: 4,
+    //elevation: 2,
+  },
+  miniRateBtnText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
 
   // Modals - General
   modalOverlay: { flex: 1, justifyContent: 'flex-end' },

@@ -34,9 +34,7 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 import { getUserSession } from '../Components/getUserSession';
 
 // Enable LayoutAnimation for Android
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-    UIManager.setLayoutAnimationEnabledExperimental(true);
-}
+// Note: setLayoutAnimationEnabledExperimental is a no-op in the New Architecture
 
 const { width } = Dimensions.get('window');
 

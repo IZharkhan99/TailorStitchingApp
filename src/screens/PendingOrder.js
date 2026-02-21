@@ -91,6 +91,9 @@ const PendingOrder = ({ navigation, route }) => {
   const [showImage, setShowImage] = useState(false);
   const [processingOrderId, setProcessingOrderId] = useState(null);
 
+  // Monitoring
+  const [alertedOrders, setAlertedOrders] = useState(new Set());
+
   // --- DATA FETCHING STRATEGY ---
   const fetchWithCacheStrategy = async (queryRef, forceServer = false) => {
     try {
@@ -167,6 +170,52 @@ const PendingOrder = ({ navigation, route }) => {
       fetchOrders();
     }, [])
   );
+
+  // --- DEADLINE MONITORING ---
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const now = new Date();
+      orders.forEach(customer => {
+        customer.orders.forEach(order => {
+          if (order.orderType === 'Urgent' && order.completeAt && !alertedOrders.has(order.id)) {
+            const deadline = order.completeAt.toDate ? order.completeAt.toDate() : new Date(order.completeAt);
+            if (deadline instanceof Date && !isNaN(deadline) && now > deadline) {
+              Alert.alert(
+                "🚨 Deadline Reached!",
+                `Order for ${customer.name} (${order.design?.designType || 'Custom'}) is now due!`
+              );
+              setAlertedOrders(prev => {
+                const next = new Set(prev);
+                next.add(order.id);
+                return next;
+              });
+            }
+          }
+        });
+      });
+    }, 30000); // Check every 30 seconds
+
+    return () => clearInterval(interval);
+  }, [orders, alertedOrders]);
+
+  const formatDeadline = (completeAt) => {
+    if (!completeAt) return 'No Deadline';
+    const date = completeAt.toDate ? completeAt.toDate() : new Date(completeAt);
+    if (!(date instanceof Date) || isNaN(date)) return 'Invalid Date';
+
+    const day = String(date.getDate()).padStart(2, '0');
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const year = date.getFullYear();
+
+    let hours = date.getHours();
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+
+    hours = hours % 12;
+    hours = hours ? hours : 12;
+
+    return `${day}/${month}/${year} ${hours}:${minutes} ${ampm}`;
+  };
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -359,12 +408,21 @@ const PendingOrder = ({ navigation, route }) => {
           <View style={styles.cardInfo}>
             <View style={styles.cardHeaderRow}>
               <Text style={[styles.nameText, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
-              {isUrgent && <View style={styles.urgentBadge}><Text style={styles.urgentText}>URGENT</Text></View>}
+              {isUrgent && (
+                <View style={styles.urgentBadge}>
+                  <Text style={styles.urgentText}>URGENT</Text>
+                </View>
+              )}
             </View>
             <Text style={[styles.subText, { color: colors.subText }]}>{item.phone}</Text>
             <Text style={[styles.subText, { color: colors.primary }]}>
               {item.orders.length} Pending Order{item.orders.length > 1 ? 's' : ''}
             </Text>
+            {isUrgent && item.orders.find(o => o.orderType === 'Urgent')?.completeAt && (
+              <Text style={[styles.subText, { color: colors.urgent, fontWeight: '600', fontSize: 11, marginTop: 2 }]}>
+                Deadline: {formatDeadline(item.orders.find(o => o.orderType === 'Urgent').completeAt)}
+              </Text>
+            )}
           </View>
           <Text style={[styles.chevron, { color: colors.subText }]}>›</Text>
         </View>
@@ -499,6 +557,11 @@ const PendingOrder = ({ navigation, route }) => {
                         <View>
                           <Text style={[styles.orderDetailText, { color: colors.subText }]}>Cloth: <Text style={{ color: colors.text }}>{order.clothType}</Text></Text>
                           <Text style={[styles.orderDetailText, { color: colors.subText }]}>Date: <Text style={{ color: colors.text }}>{order.orderAt}</Text></Text>
+                          {order.orderType === 'Urgent' && order.completeAt && (
+                            <Text style={[styles.orderDetailText, { color: colors.urgent, fontWeight: 'bold' }]}>
+                              Deadline: <Text style={{ color: colors.urgent }}>{formatDeadline(order.completeAt)}</Text>
+                            </Text>
+                          )}
                           {order.additionalInstructions ? (
                             <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>Note: {order.additionalInstructions}</Text>
                           ) : null}
@@ -747,8 +810,8 @@ const styles = StyleSheet.create({
   cardInfo: { flex: 1, marginLeft: 14, justifyContent: 'center' },
   cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 8 },
   nameText: { fontSize: 16, fontWeight: '600', marginBottom: 2, maxWidth: '70%' },
-  urgentBadge: { backgroundColor: '#FF3B30', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
-  urgentText: { color: '#FFF', fontSize: 10, fontWeight: 'bold' },
+  urgentBadge: { backgroundColor: '#FF3B30', paddingHorizontal: 4, paddingVertical: 2, borderRadius: 4, alignItems: 'center' },
+  urgentText: { color: '#FFF', fontSize: 9, fontWeight: 'bold' },
   subText: { fontSize: 13, marginTop: 1 },
   chevron: { fontSize: 22, opacity: 0.5, marginRight: 4 },
 

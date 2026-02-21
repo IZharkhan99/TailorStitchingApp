@@ -140,13 +140,13 @@ export default function EditProfile({ navigation }) {
         return;
       }
 
-      if (result?.publicUrl) {
+      if (result[0]?.publicUrl) {
         // Optimistic Update
-        setFormState(prev => ({ ...prev, image: result.publicUrl }));
+        setFormState(prev => ({ ...prev, image: result[0].publicUrl }));
 
         const db = getFirestore();
         const userDocRef = doc(db, 'UsersData', session.phone);
-        await updateDoc(userDocRef, { Image: result.publicUrl });
+        await updateDoc(userDocRef, { Image: result[0].publicUrl });
       } else {
         throw new Error('Upload failed');
       }

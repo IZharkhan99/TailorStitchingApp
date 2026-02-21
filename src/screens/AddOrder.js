@@ -363,7 +363,8 @@ const AddOrder = ({ navigation, route }) => {
     setAdditionalInstructions(order.additionalInstructions || '');
 
     if (order.orderType === 'Urgent' && order.completeAt) {
-      setUrgentDate(new Date(order.completeAt));
+      const date = order.completeAt.toDate ? order.completeAt.toDate() : new Date(order.completeAt);
+      setUrgentDate(date);
     }
 
     if (order.design) {
@@ -603,6 +604,8 @@ const AddOrder = ({ navigation, route }) => {
         orderAt: formatDateTime(),
         completeAt: orderTypeTop === 'Urgent' ? urgentDate : 0,
         AmountStatus: { Paid: 0, unPaid: 0 },
+        isRated: false,
+        rating: 0,
       };
 
       // 3. Combine with previously added items (if any)
@@ -640,6 +643,8 @@ const AddOrder = ({ navigation, route }) => {
           orderAt: formatDateTime(),
           completeAt: item.completeAt || 0,
           AmountStatus: { Paid: 0, unPaid: 0 },
+          isRated: false,
+          rating: 0,
         }));
 
         // Only add current form if measurements exist
@@ -947,8 +952,8 @@ const AddOrder = ({ navigation, route }) => {
                       ))}
                     </View>
                     {orderTypeTop === 'Urgent' && (
-                      <Text style={{ color: colors.primary, marginTop: 6, textAlign: "center", fontSize: 13, fontWeight: '500' }}>
-                        Completion: {urgentDate.toLocaleString()}
+                      <Text style={{ color: colors.danger, marginTop: 6, textAlign: "center", fontSize: 13, fontWeight: '500' }}>
+                        Deadline {urgentDate.toLocaleString()}
                       </Text>
                     )}
 

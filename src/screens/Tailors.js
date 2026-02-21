@@ -37,6 +37,7 @@ import normalizePhone from '../Components/normalizePhone';
 import AppIcons from '../Components/AppIcons';
 import SendPushNotification from '../Components/SendPushNotification';
 import { useTheme } from '../ContextAPI/ThemeProvider';
+import ImageViewerModal from '../Components/ImageViewerModal';
 
 const { width, height } = Dimensions.get('window');
 
@@ -50,6 +51,23 @@ const iconList = [
   { name: 'sp' }, { name: 'slv' }, { name: 'sd' }, { name: 'i1' },
   // ... extended icons if needed
 ];
+
+// --- Helper: Format Count (e.g., 22, 1.3K) ---
+const formatCount = (num) => {
+  if (!num) return "0";
+
+  const units = ["", "K", "M", "B", "T", "P", "E", "Z", "Y"];
+
+  let number = typeof num === "bigint" ? Number(num) : Number(num);
+  let unitIndex = 0;
+
+  while (number >= 1000 && unitIndex < units.length - 1) {
+    number /= 1000;
+    unitIndex++;
+  }
+
+  return number.toFixed(1).replace(/\.0$/, "") + units[unitIndex];
+};
 
 // --- Helper: Cache First Strategy for Offline Robustness ---
 const fetchDocsSmart = async (queryRef, forceServer = false) => {
@@ -137,6 +155,11 @@ export default function TailorsScreen() {
   const [showCostList, setShowCostList] = useState(false);
   const [showDesignList, setShowDesignList] = useState(false);
   const [showMeasurements, setShowMeasurements] = useState(true);
+
+  // Image Viewer State
+  const [imageViewer, setImageViewer] = useState({ visible: false, images: [], index: 0 });
+  const openImageViewer = (images, index = 0) =>
+    setImageViewer({ visible: true, images, index });
 
   // --- Order Form State ---
   const [step3Description, setStep3Description] = useState('');
@@ -415,7 +438,7 @@ export default function TailorsScreen() {
           <View style={styles.rowBetween}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>{item.Name?.length > 20 ? item.Name.slice(0, 20) + '...' : item.Name} {item.hasCustomerMatch && '🤝'}</Text>
             <View style={styles.ratingBadge}>
-              <Text style={{ fontSize: 10, color: '#333' }}>⭐ {(item?.avgRate ?? 0).toFixed(1)}</Text>
+              <Text style={{ fontSize: 10, color: '#333' }}>⭐ {formatCount(item?.totalStars ?? 0)}</Text>
             </View>
           </View>
           <Text style={[styles.cardSub, { color: colors.subText }]}>{normalizePhone(item.Phone)}</Text>
@@ -495,10 +518,15 @@ export default function TailorsScreen() {
                 <>
                   {/* Profile Info */}
                   <View style={styles.profileSection}>
-                    <Image source={selectedTailor.Image ? { uri: selectedTailor.Image } : require('../Resource/profile.png')} style={[styles.largeAvatar, { borderColor: colors.border }]} />
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={() => selectedTailor.Image && openImageViewer([selectedTailor.Image])}
+                    >
+                      <Image source={selectedTailor.Image ? { uri: selectedTailor.Image } : require('../Resource/profile.png')} style={[styles.largeAvatar, { borderColor: colors.border }]} />
+                    </TouchableOpacity>
                     <Text style={[styles.profileName, { color: colors.text }]}>{selectedTailor.Name}</Text>
                     <Text style={[styles.profileAddress, { color: colors.subText }]}>{selectedTailor.Address}</Text>
-                    <Text style={{ color: '#FFD700', marginTop: 4 }}>⭐ {(selectedTailor.avgRate ?? 0).toFixed(1)}</Text>
+                    <Text style={{ color: '#FFD700', marginTop: 4, fontWeight: '700' }}>⭐ {formatCount(selectedTailor.totalStars ?? 0)} <Text style={{ color: colors.subText, fontSize: 12, fontWeight: '400' }}>({(selectedTailor.avgRate ?? 0).toFixed(1)} avg)</Text></Text>
                   </View>
 
                   {/* Fabrics Section */}
@@ -532,10 +560,15 @@ export default function TailorsScreen() {
                               ]}
                             >
                               <View>
-                                <Image
-                                  source={fab.images?.[0] ? { uri: fab.images[0] } : require('../Resource/edit.png')}
-                                  style={styles.fabricImg}
-                                />
+                                <TouchableOpacity
+                                  activeOpacity={0.85}
+                                  onPress={() => fab.images?.length > 0 && openImageViewer(fab.images, 0)}
+                                >
+                                  <Image
+                                    source={fab.images?.[0] ? { uri: fab.images[0] } : require('../Resource/edit.png')}
+                                    style={styles.fabricImg}
+                                  />
+                                </TouchableOpacity>
                                 {isImported && (
                                   <View style={styles.importedBadge}>
                                     <Text style={styles.importedText}>IMPORTED</Text>
@@ -631,7 +664,7 @@ export default function TailorsScreen() {
                       style={[styles.whatsappBtn, { backgroundColor: colors.success }]}
                       onPress={() => handleMessage(selectedTailor)}
                     >
-                      <AppIcons name="no" style={{ width: 20, height: 20, tintColor: 'white', marginRight: 8 }} />
+                      <AppIcons name="chat2" style={{ width: 20, height: 20, tintColor: 'white', marginRight: 8 }} />
                       <Text style={{ color: 'white', fontWeight: 'bold' }}>Message</Text>
                     </TouchableOpacity>
                   )}
@@ -775,14 +808,17 @@ export default function TailorsScreen() {
 
               {/* Priority & Cost Type */}
               <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Priority</Text>
-              <View style={styles.rowBetween}>
+              <View style={styles.row}>
                 {['Normal', 'Urgent'].map(t => (
                   <TouchableOpacity
                     key={t}
-                    style={[styles.prioBtn, { backgroundColor: orderTypeTop === t ? colors.primary : colors.card, borderColor: colors.border }]}
+                    style={[styles.prioBtn, {
+                      backgroundColor: orderTypeTop === t ? colors.primary : colors.inputBg,
+                      borderColor: orderTypeTop === t ? colors.primary : colors.border
+                    }]}
                     onPress={() => setOrderTypeTop(t)}
                   >
-                    <Text style={{ color: orderTypeTop === t ? '#fff' : colors.text, fontWeight: '600' }}>{t}</Text>
+                    <Text style={{ color: orderTypeTop === t ? '#FFF' : colors.text, fontWeight: '600' }}>{t}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -790,17 +826,21 @@ export default function TailorsScreen() {
               {costList.length > 0 && (
                 <>
                   <Text style={[styles.sectionTitle, { color: colors.text, marginTop: 15 }]}>Cost Type</Text>
-                  <ScrollView horizontal style={{ marginTop: 10 }} showsHorizontalScrollIndicator={false}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
                     {costList.map(c => (
                       <TouchableOpacity
                         key={c.id}
-                        style={[styles.costTag, { backgroundColor: orderTypeBottom === c.type ? colors.primary : colors.highlightCard }]}
+                        style={[styles.costTag, {
+                          width: '31%',
+                          backgroundColor: orderTypeBottom === c.type ? colors.primary : colors.inputBg,
+                          borderColor: orderTypeBottom === c.type ? colors.primary : colors.border
+                        }]}
                         onPress={() => setOrderTypeBottom(c.type)}
                       >
-                        <Text style={{ color: orderTypeBottom === c.type ? '#fff' : colors.text }}>{c.type}</Text>
+                        <Text style={{ color: orderTypeBottom === c.type ? '#FFF' : colors.text, fontSize: 12 }} numberOfLines={1}>{c.type}</Text>
                       </TouchableOpacity>
                     ))}
-                  </ScrollView>
+                  </View>
                 </>
               )}
 
@@ -812,6 +852,13 @@ export default function TailorsScreen() {
         </View>
       </Modal>
 
+      {/* --- IMAGE VIEWER MODAL --- */}
+      <ImageViewerModal
+        visible={imageViewer.visible}
+        images={imageViewer.images}
+        initialIndex={imageViewer.index}
+        onClose={() => setImageViewer(v => ({ ...v, visible: false }))}
+      />
     </SafeAreaView>
   );
 }
@@ -826,6 +873,7 @@ const styles = StyleSheet.create({
   // Card
   card: { borderRadius: 16, marginBottom: 16, padding: 12, shadowOpacity: 0.1, shadowRadius: 4, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
   cardContent: { flexDirection: 'row' },
+  row: { flexDirection: 'row', gap: 16 },
   avatar: { width: 60, height: 60, borderRadius: 30, marginRight: 12, backgroundColor: '#ddd' },
   cardInfo: { flex: 1, justifyContent: 'center' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
@@ -913,8 +961,8 @@ const styles = StyleSheet.create({
 
   // Form Elements
   input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 15, marginBottom: 12 },
-  prioBtn: { flex: 1, borderWidth: 1, borderRadius: 10, padding: 12, alignItems: 'center', marginHorizontal: 4 },
-  costTag: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginRight: 8, marginBottom: 10 },
+  prioBtn: { flex: 1, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 8, borderWidth: 1, marginHorizontal: 2 },
+  costTag: { height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 8, borderWidth: 1 },
   primaryBtn: { marginTop: 20, borderRadius: 12, padding: 16, alignItems: 'center', elevation: 4 },
   primaryBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
 

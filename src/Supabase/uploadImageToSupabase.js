@@ -1,54 +1,94 @@
 import { launchImageLibrary } from "react-native-image-picker";
+import ImageResizer from "react-native-image-resizer";
 import { supabase } from "./supabaseClient";
-import { Buffer } from "buffer"; // Node buffer polyfill
+import { Buffer } from "buffer";
+import RNFS from "react-native-fs";
 
-const uploadImageToSupabase = async (userId, role) => {
+/**
+ * Picks and uploads image(s) to Supabase Storage.
+ *
+ * @param {string} userId     - The user's phone number / unique ID.
+ * @param {string} role       - Storage folder name (e.g. 'Fabrices', 'Profile').
+ * @param {number} maxImages  - Max images to allow picking (default 1).
+ *                              Pass the number of remaining free slots for Fabrices.
+ * @returns {Array<{ publicUrl: string, filePath: string }> | null}
+ */
+const uploadImageToSupabase = async (userId, role, maxImages = 1) => {
   try {
-    // 1. Pick Image
+    const isFabrices = role === "Fabrices";
+
     const result = await launchImageLibrary({
       mediaType: "photo",
-      includeBase64: true, // Use base64 for Android/iOS reliability
+      selectionLimit: maxImages, // Respects remaining image slots
     });
 
     if (result.didCancel || !result.assets?.length) return null;
 
-    const asset = result.assets[0];
-    console.log("Image Picked:", asset.uri);
+    const folderPath = `${role}/${userId}`;
+    const uploadedImages = [];
 
-    if (!asset.base64) {
-      console.error("No base64 data available!");
-      return null;
+    // 🔥 If NOT Fabrices → delete old images (e.g. profile photo replacement)
+    if (!isFabrices) {
+      const { data: existingFiles } = await supabase.storage
+        .from("StitchUserImages")
+        .list(folderPath);
+
+      if (existingFiles?.length > 0) {
+        const filesToDelete = existingFiles.map(
+          (file) => `${folderPath}/${file.name}`
+        );
+        await supabase.storage
+          .from("StitchUserImages")
+          .remove(filesToDelete);
+      }
     }
 
-    // 2. Convert base64 to Buffer (Supabase accepts this)
-    const fileBody = Buffer.from(asset.base64, "base64");
+    for (let asset of result.assets) {
+      if (!asset.uri) continue;
 
-    // 3. File path
-    const filePath = `${role}/${userId}/profile.jpg`;
+      // ✅ 1. Resize Image (max 800×800, 80% JPEG quality)
+      const resizedImage = await ImageResizer.createResizedImage(
+        asset.uri,
+        800,
+        800,
+        "JPEG",
+        80
+      );
 
-    // 4. Upload to Supabase with upsert
-    const { error } = await supabase.storage
-      .from("StitchUserImages")
-      .upload(filePath, fileBody, {
-        contentType: asset.type || "image/jpeg",
-        upsert: true, // overwrite existing file
+      // ✅ 2. Convert resized file to base64
+      const base64Data = await RNFS.readFile(resizedImage.uri, "base64");
+      const fileBody = Buffer.from(base64Data, "base64");
+
+      const fileName = isFabrices
+        ? `fabric-${Date.now()}-${Math.floor(Math.random() * 1000)}.jpg`
+        : `profile-${Date.now()}.jpg`;
+
+      const filePath = `${folderPath}/${fileName}`;
+
+      // ✅ 3. Upload optimized image
+      const { error } = await supabase.storage
+        .from("StitchUserImages")
+        .upload(filePath, fileBody, {
+          contentType: "image/jpeg",
+        });
+
+      if (error) {
+        console.error("Upload Error:", error.message);
+        continue;
+      }
+
+      const { data } = supabase.storage
+        .from("StitchUserImages")
+        .getPublicUrl(filePath);
+
+      uploadedImages.push({
+        publicUrl: data.publicUrl,
+        filePath,
       });
-
-    if (error) {
-      console.error("Upload Error:", error.message);
-      return null;
     }
 
-    // 5. Get public URL
-    const { data } = supabase.storage
-      .from("StitchUserImages")
-      .getPublicUrl(filePath);
+    return uploadedImages.length > 0 ? uploadedImages : null;
 
-    console.log("Upload Success! URL:", data.publicUrl);
-    return {
-      publicUrl: data.publicUrl,
-      filePath,
-    };
   } catch (err) {
     console.error("Catch Error:", err);
     return null;

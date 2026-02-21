@@ -86,6 +86,7 @@ export default function AdminDashboard() {
     total: 0, complete: 0, pending: 0, inprocess: 0, delivered: 0,
     normalComplete: 0, urgentComplete: 0, urgentPending: 0, totalUrgent: 0,
     paidAmount: 0, unpaidAmount: 0, expenses: 0, finalAmount: 0,
+    fabricRevenue: 0, totalFabricSales: 0, metersSold: 0
   });
 
   const [expensesData, setExpensesData] = useState([]);
@@ -286,7 +287,8 @@ export default function AdminDashboard() {
       let stats = {
         total: 0, complete: 0, pending: 0, inprocess: 0, delivered: 0,
         normalComplete: 0, urgentComplete: 0,
-        urgentPending: 0, totalUrgent: 0, paidAmount: 0, unpaidAmount: 0
+        urgentPending: 0, totalUrgent: 0, paidAmount: 0, unpaidAmount: 0,
+        fabricRevenue: 0, totalFabricSales: 0, metersSold: 0
       };
 
       const filteredList = [];
@@ -317,6 +319,21 @@ export default function AdminDashboard() {
           if (['pending', 'complete', 'inprocess', 'finished'].includes(status)) {
             stats.total++;
             stats.paidAmount += paid;
+
+            // --- FABRIC CALCULATION ---
+            const fabricCost = Number(o.fabricCost || 0);
+            const meters = parseFloat(o.fabricCalculation) || 0;
+
+            if (fabricCost > 0) {
+              stats.totalFabricSales += fabricCost;
+              stats.metersSold += meters;
+
+              // Calculate how much of the payment covers fabric
+              // Business rule: Fabric is covered first in partial payments
+              const fabricPaid = Math.min(paid, fabricCost);
+              stats.fabricRevenue += fabricPaid;
+            }
+            // ---------------------------
 
             // Handle Pending Logic
             if (isPending) {
@@ -495,6 +512,11 @@ export default function AdminDashboard() {
           {showAmount ? (
             <View style={styles.cardBody}>
               {renderStatRow("Total Revenue", `Rs. ${ordersData.paidAmount}`, colors.primary)}
+
+              <View style={{ marginLeft: 15, borderLeftWidth: 1, borderLeftColor: colors.divider, paddingLeft: 10 }}>
+                {renderStatRow("• Stitching", `Rs. ${ordersData.paidAmount - ordersData.fabricRevenue}`, colors.subText)}
+                {renderStatRow("• Fabric", `Rs. ${ordersData.fabricRevenue}`, colors.subText)}
+              </View>
               <TouchableOpacity
                 disabled={ordersData.unpaidAmount <= 0}
                 onPress={() => fetchUnpaidUsers()}
@@ -612,7 +634,22 @@ export default function AdminDashboard() {
           </View>
         </TouchableOpacity>
 
-        {/* 4. EXPENSES LIST */}
+        {/* 4. FABRIC SALES SUMMARY */}
+        <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
+          <View style={styles.cardHeader}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>👔 Fabric Summary</Text>
+            <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.metersSold.toFixed(1)}m Sold</Text>
+          </View>
+
+          <View style={styles.cardBody}>
+            {renderStatRow("Total Fabric Value", `Rs. ${ordersData.totalFabricSales}`, colors.text)}
+            <View style={[styles.divider, { backgroundColor: colors.divider, marginVertical: 8 }]} />
+            {renderStatRow("Collected Revenue", `Rs. ${ordersData.fabricRevenue}`, colors.success)}
+            {renderStatRow("Remaining Due", `Rs. ${ordersData.totalFabricSales - ordersData.fabricRevenue}`, colors.danger)}
+          </View>
+        </View>
+
+        {/* 5. EXPENSES LIST */}
         <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <View style={styles.cardHeader}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>🛍️ Expenses</Text>

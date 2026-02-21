@@ -493,7 +493,9 @@ const CompleteOrder = ({ navigation }) => {
             AmountStatus: { Paid: finalPaid, Unpaid: enteredUnpaid },
             completeAt: formatDateTime(),
             discountApplied: discountPerItem.toFixed(2),
-            receivedBy: receiverInfo
+            receivedBy: receiverInfo,
+            isRated: false,
+            rating: 0
           };
         }
         return order;

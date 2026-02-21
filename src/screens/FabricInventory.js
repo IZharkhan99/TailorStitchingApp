@@ -36,6 +36,33 @@ import { useFocusEffect } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import uploadImageToSupabase from '../Supabase/uploadImageToSupabase';
+import { supabase } from '../Supabase/supabaseClient';
+import ImageViewerModal from '../Components/ImageViewerModal';
+
+// --- FEEDBACK MODAL (Same pattern as Customer screen) ---
+const FeedbackModal = ({ visible, title, message, type, onClose, colors }) => {
+  if (!visible) return null;
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={feedbackStyles.overlay}>
+        <View style={[feedbackStyles.card, { backgroundColor: colors.modalBg }]}>
+          <View style={[feedbackStyles.iconCircle, { backgroundColor: type === 'success' ? '#34C75920' : '#FF3B3020' }]}>
+            <Text style={{ fontSize: 32 }}>{type === 'success' ? '✓' : '⚠️'}</Text>
+          </View>
+          <Text style={[feedbackStyles.title, { color: colors.text }]}>{title}</Text>
+          <Text style={[feedbackStyles.message, { color: colors.subText }]}>{message}</Text>
+          <TouchableOpacity
+            style={[feedbackStyles.button, { backgroundColor: type === 'success' ? '#34C759' : '#FF3B30' }]}
+            onPress={onClose}
+          >
+            <Text style={feedbackStyles.buttonText}>OK</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
 
 const { width } = Dimensions.get('window');
 
@@ -73,6 +100,16 @@ export default function FabricInventory({ navigation }) {
   const [uploading, setUploading] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
   const [selectedFabric, setSelectedFabric] = useState(null);
+
+  // Feedback Modal
+  const [feedback, setFeedback] = useState({ visible: false, title: '', message: '', type: 'info' });
+  const showFeedback = (title, message, type = 'info') =>
+    setFeedback({ visible: true, title, message, type });
+
+  // Image Viewer State
+  const [imageViewer, setImageViewer] = useState({ visible: false, images: [], index: 0 });
+  const openImageViewer = (images, index = 0) =>
+    setImageViewer({ visible: true, images, index });
 
   // Form State
   const [form, setForm] = useState({
@@ -188,7 +225,8 @@ export default function FabricInventory({ navigation }) {
   };
 
   const handleAddImage = async () => {
-    if (form.images.length >= 3) {
+    const remaining = 3 - form.images.length;
+    if (remaining <= 0) {
       Alert.alert('Limit Reached', 'You can only upload up to 3 images.');
       return;
     }
@@ -198,13 +236,18 @@ export default function FabricInventory({ navigation }) {
       const session = await getUserSession();
       const phone = session?.phone;
 
-      // The utility handles picking AND uploading
-      const result = await uploadImageToSupabase(phone, 'Fabrices');
+      // Pass remaining slots so picker enforces the 3-image cap
+      const results = await uploadImageToSupabase(phone, 'Fabrices', remaining);
 
-      if (result && result.publicUrl) {
+      if (results && results.length > 0) {
+        const newUrls = results
+          .slice(0, remaining)
+          .map(r => r.publicUrl)
+          .filter(Boolean);
+
         setForm(prev => ({
           ...prev,
-          images: [...prev.images, result.publicUrl]
+          images: [...prev.images, ...newUrls].slice(0, 3),
         }));
       }
     } catch (e) {
@@ -245,6 +288,11 @@ export default function FabricInventory({ navigation }) {
 
       resetForm();
       fetchFabrics();
+      showFeedback(
+        isEditing ? 'Updated!' : 'Saved!',
+        isEditing ? 'Fabric updated successfully.' : 'New fabric added to inventory.',
+        'success'
+      );
     } catch (e) {
       console.error('Save error:', e);
       Alert.alert('Error', 'Failed to save fabric.');
@@ -259,11 +307,32 @@ export default function FabricInventory({ navigation }) {
       const session = await getUserSession();
       const phone = session?.phone;
       const db = getFirestore();
+
+      // 🗑️ Delete associated images from Supabase Storage first
+      if (selectedFabric.images && selectedFabric.images.length > 0) {
+        const folderPath = `Fabrices/${phone}`;
+        const filesToDelete = selectedFabric.images.map(url => {
+          const parts = url.split(`/${folderPath}/`);
+          return parts.length > 1 ? `${folderPath}/${parts[1]}` : null;
+        }).filter(Boolean);
+
+        if (filesToDelete.length > 0) {
+          const { error: storageError } = await supabase.storage
+            .from('StitchUserImages')
+            .remove(filesToDelete);
+          if (storageError) {
+            console.warn('Supabase image delete warning:', storageError.message);
+          }
+        }
+      }
+
+      // 🗑️ Then delete the Firestore document
       await deleteDoc(doc(db, 'UsersData', phone, 'Fabrices', selectedFabric.id));
 
       setShowDeleteModal(false);
       setSelectedFabric(null);
       fetchFabrics();
+      showFeedback('Deleted', 'Fabric removed from inventory.', 'success');
     } catch (e) {
       console.error('Delete error:', e);
       Alert.alert('Error', 'Failed to delete fabric.');
@@ -288,10 +357,23 @@ export default function FabricInventory({ navigation }) {
       onPress={() => openEditModal(item)}
       style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}
     >
-      <Image
-        source={item.images?.[0] ? { uri: item.images[0] } : require('../Resource/profile_fill.png')}
-        style={[styles.cardImage, { backgroundColor: colors.highlightCard }]}
-      />
+      {/* Tappable image — opens full viewer */}
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => item.images?.length > 0 && openImageViewer(item.images, 0)}
+        style={{ position: 'relative' }}
+      >
+        <Image
+          source={item.images?.[0] ? { uri: item.images[0] } : require('../Resource/profile_fill.png')}
+          style={[styles.cardImage, { backgroundColor: colors.highlightCard }]}
+        />
+        {/* Image count badge */}
+        {item.images?.length > 1 && (
+          <View style={styles.imgCountBadge}>
+            <Text style={styles.imgCountText}>🖼 {item.images.length}</Text>
+          </View>
+        )}
+      </TouchableOpacity>
 
       <View style={styles.cardContent}>
         <View style={styles.cardHeader}>
@@ -541,6 +623,24 @@ export default function FabricInventory({ navigation }) {
           </View>
         </View>
       </Modal>
+
+      {/* --- FEEDBACK MODAL --- */}
+      <FeedbackModal
+        visible={feedback.visible}
+        title={feedback.title}
+        message={feedback.message}
+        type={feedback.type}
+        onClose={() => setFeedback(f => ({ ...f, visible: false }))}
+        colors={colors}
+      />
+
+      {/* --- IMAGE VIEWER MODAL --- */}
+      <ImageViewerModal
+        visible={imageViewer.visible}
+        images={imageViewer.images}
+        initialIndex={imageViewer.index}
+        onClose={() => setImageViewer(v => ({ ...v, visible: false }))}
+      />
     </SafeAreaView>
   );
 }
@@ -818,7 +918,70 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
   },
+  imgCountBadge: {
+    position: 'absolute',
+    bottom: 6,
+    right: 6,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  imgCountText: {
+    color: '#FFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
 });
 
+const feedbackStyles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  card: {
+    width: 300,
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  iconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  title: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  message: {
+    fontSize: 14,
+    textAlign: 'center',
+    marginBottom: 20,
+    opacity: 0.8,
+  },
+  button: {
+    width: '100%',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  buttonText: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+});
 
 //there is issue related to stored images in supabase and firebase will fix soon
