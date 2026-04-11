@@ -17,19 +17,9 @@ import {
     Dimensions,
     RefreshControl
 } from 'react-native';
-import {
-    getFirestore,
-    collection,
-    addDoc,
-    query,
-    orderBy,
-    doc,
-    updateDoc,
-    deleteDoc,
-    getDocsFromCache,
-    getDocsFromServer,
-    getDocs
-} from '@react-native-firebase/firestore';
+import { getReports, createReport, updateReport, deleteReport } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
+import { useFocusEffect } from '@react-navigation/native';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import { getUserSession } from '../Components/getUserSession';
 
@@ -49,33 +39,17 @@ export default function ReportProblem({ navigation }) {
     const [formVisible, setFormVisible] = useState(false);
     const [pendingDeleteId, setPendingDeleteId] = useState(null);
 
-    const { theme } = useTheme();
-    const isDark = theme === 'dark';
+    const { theme, colors, isDark } = useTheme();
+    const { t } = useLanguage();
 
-    // --- THEME & STYLING (Matched to AdminDashboard) ---
-    const colors = useMemo(() => ({
-        background: isDark ? '#121212' : '#F2F6F9',
-        card: isDark ? '#1E1E1E' : '#FFFFFF',
-        text: isDark ? '#FFFFFF' : '#1A1A1A',
-        subText: isDark ? '#A1A1A1' : '#6E7A8A',
-        highlightCard: isDark ? '#252525' : '#E8F4FF',
-        modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-        inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-        placeholder: isDark ? '#666666' : '#9CA3AF',
-        border: isDark ? '#333333' : '#E5E7EB',
-        divider: isDark ? '#333333' : '#F0F0F0',
-        primary: '#007AFF', // Professional Blue
-        danger: '#FF3B30',
-        success: '#34C759',
-        warning: '#FF9500',
-        shadow: isDark ? '#000000' : '#8898AA',
-        fab: '#007AFF',
-    }), [isDark]);
+    // Unified Color Palette removed as it is now in useTheme() hook
 
     // Fetch User Session and Reports (Cache First Strategy)
-    useEffect(() => {
-        fetchReports();
-    }, []);
+    useFocusEffect(
+        useCallback(() => {
+            fetchReports();
+        }, [])
+    );
 
     const fetchReports = async (isRefresh = false) => {
         try {
@@ -85,56 +59,17 @@ export default function ReportProblem({ navigation }) {
             if (phone) {
                 setUserPhone(phone);
             } else {
-                if (isRefresh) setRefreshing(false);
-                else setLoading(false);
                 return;
             }
 
             if (!isRefresh) setLoading(true);
 
-            const db = getFirestore();
-            const colRef = collection(db, 'UsersData', phone, 'Reports');
-            const q = query(colRef, orderBy('createdAt', 'desc'));
-
-            let snapshot;
-            if (isRefresh) {
-                // Force server fetch on pull-to-refresh
-                snapshot = await getDocsFromServer(q);
-            } else {
-                try {
-                    // 1. Attempt to read from cache first
-                    snapshot = await getDocsFromCache(q);
-                    if (snapshot.empty) {
-                        throw new Error('Cache empty');
-                    }
-                } catch (e) {
-                    // 2. Fallback to server
-                    console.log('Fetching reports from server...');
-                    snapshot = await getDocsFromServer(q);
-                }
-            }
-
-            const fetchedReports = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            }));
-
+            const { data } = await getReports(phone, isRefresh);
+            
             LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-            setReports(fetchedReports);
+            setReports(data || []);
         } catch (error) {
             console.error("Error fetching reports:", error);
-            // Final fallback
-            try {
-                const session = await getUserSession();
-                const db = getFirestore();
-                const q = query(collection(db, 'UsersData', session?.phone, 'Reports'), orderBy('createdAt', 'desc'));
-                const snapshot = await getDocs(q);
-                const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                setReports(data);
-            } catch (finalErr) {
-                console.error('Final fallback failed', finalErr);
-            }
         } finally {
             if (isRefresh) setRefreshing(false);
             else setLoading(false);
@@ -175,61 +110,53 @@ export default function ReportProblem({ navigation }) {
 
     const handleDeletePress = (item) => {
         setPendingDeleteId(item.id);
-        showAlert('Delete Report', 'Are you sure you want to delete this report? This action cannot be undone.', 'confirm');
+        showAlert(t('Delete Report'), t('Are you sure you want to delete this report? This action cannot be undone.'), 'confirm');
     };
 
     const confirmDelete = async () => {
-        if (!pendingDeleteId || !userPhone) return;
+        if (!pendingDeleteId) return;
 
-        const db = getFirestore();
         try {
-            await deleteDoc(doc(db, 'UsersData', userPhone, 'Reports', pendingDeleteId));
+            await deleteReport(pendingDeleteId);
             closeModal();
-            await fetchReports(); // Refresh list
+            await fetchReports();
         } catch (error) {
             console.error("Delete error:", error);
             closeModal();
-            setTimeout(() => showAlert('Error', 'Failed to delete report.', 'error'), 500);
+            setTimeout(() => showAlert(t('Error'), t('Failed to delete report.'), 'error'), 500);
         }
     };
 
     const SubmitFeedback = async () => {
         if (!description.trim()) {
-            showAlert('Validation', 'Please describe the problem before submitting.', 'warning');
+            showAlert(t('Validation'), t('Please describe the problem before submitting.'), 'warning');
             return;
         }
 
         if (!userPhone) {
-            showAlert('Error', 'User session not found. Please login again.', 'error');
+            showAlert(t('Error'), t('User session not found. Please login again.'), 'error');
             return;
         }
 
         setLoading(true);
-        const db = getFirestore();
-
         try {
             if (editingId) {
-                // Update existing report
-                const reportRef = doc(db, 'UsersData', userPhone, 'Reports', editingId);
-                await updateDoc(reportRef, {
+                await updateReport(editingId, {
                     description: description.trim(),
-                    updatedAt: new Date(),
                 });
             } else {
-                // Create new report
-                await addDoc(collection(db, 'UsersData', userPhone, 'Reports'), {
-                    phone: userPhone,
+                await createReport({
+                    user_phone: userPhone,
                     description: description.trim(),
-                    createdAt: new Date(),
                     status: 'pending',
                     device: Platform.OS
                 });
             }
             closeForm();
-            await fetchReports(); // Refresh list
+            await fetchReports();
         } catch (error) {
             console.error('Feedback Error:', error);
-            showAlert('Error', 'Could not submit feedback. Please try again.', 'error');
+            showAlert(t('Error'), t('Could not submit feedback. Please try again.'), 'error');
         } finally {
             setLoading(false);
         }
@@ -247,10 +174,10 @@ export default function ReportProblem({ navigation }) {
     const renderHeader = () => (
         <View style={styles.headerContainer}>
             <Text style={[styles.title, { color: colors.text }]}>
-                Report a Problem
+                {t('Report a Problem')}
             </Text>
             <Text style={[styles.subtitle, { color: colors.subText }]}>
-                We value your feedback. Let us know how we can improve your experience.
+                {t('We value your feedback. Let us know how we can improve your experience.')}
             </Text>
         </View>
     );
@@ -258,15 +185,15 @@ export default function ReportProblem({ navigation }) {
     const renderEmptyState = () => (
         <View style={styles.emptyContainer}>
             <Text style={{ fontSize: 50, marginBottom: 10 }}>💬</Text>
-            <Text style={[styles.emptyText, { color: colors.subText }]}>No reports yet</Text>
+            <Text style={[styles.emptyText, { color: colors.subText }]}>{t('No reports yet')}</Text>
             <Text style={[styles.emptySubText, { color: colors.subText }]}>
-                Tap the + button to report an issue.
+                {t('Tap the + button to report an issue.')}
             </Text>
         </View>
     );
 
     const renderReportItem = ({ item }) => {
-        const date = item.createdAt?.toDate ? item.createdAt.toDate() : new Date(item.createdAt);
+        const date = item.created_at ? new Date(item.created_at) : new Date();
         const formattedDate = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
         const formattedTime = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -276,7 +203,7 @@ export default function ReportProblem({ navigation }) {
                     <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) + '20' }]}>
                         <View style={[styles.statusDot, { backgroundColor: getStatusColor(item.status) }]} />
                         <Text style={[styles.statusText, { color: getStatusColor(item.status) }]}>
-                            {item.status?.toUpperCase() || 'PENDING'}
+                            {(item.status || 'PENDING').toUpperCase()}
                         </Text>
                     </View>
                     <Text style={[styles.dateText, { color: colors.subText }]}>
@@ -296,7 +223,7 @@ export default function ReportProblem({ navigation }) {
                         onPress={() => handleEdit(item)}
                         activeOpacity={0.6}
                     >
-                        <Text style={[styles.actionText, { color: colors.primary }]}>Edit</Text>
+                        <Text style={[styles.actionText, { color: colors.primary }]}>{t('Edit')}</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -304,7 +231,7 @@ export default function ReportProblem({ navigation }) {
                         onPress={() => handleDeletePress(item)}
                         activeOpacity={0.6}
                     >
-                        <Text style={[styles.actionText, { color: colors.danger }]}>Delete</Text>
+                        <Text style={[styles.actionText, { color: colors.danger }]}>{t('Delete')}</Text>
                     </TouchableOpacity>
                 </View>
             </View>
@@ -362,7 +289,7 @@ export default function ReportProblem({ navigation }) {
 
                         <View style={styles.formHeader}>
                             <Text style={[styles.formTitle, { color: colors.text }]}>
-                                {editingId ? 'Edit Report' : 'New Report'}
+                                {editingId ? t('Edit Report') : t('New Report')}
                             </Text>
                             <TouchableOpacity onPress={closeForm} style={styles.closeButton}>
                                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
@@ -370,14 +297,14 @@ export default function ReportProblem({ navigation }) {
                         </View>
 
                         <View style={styles.formGroup}>
-                            <Text style={[styles.label, { color: colors.subText }]}>Description</Text>
+                            <Text style={[styles.label, { color: colors.subText }]}>{t('Description')}</Text>
                             <TextInput
                                 style={[styles.input, {
                                     backgroundColor: colors.inputBg,
                                     borderColor: colors.border,
                                     color: colors.text
                                 }]}
-                                placeholder="Describe the issue in detail..."
+                                placeholder={t('Describe the issue in detail...')}
                                 placeholderTextColor={colors.placeholder}
                                 multiline
                                 textAlignVertical="top"
@@ -398,7 +325,7 @@ export default function ReportProblem({ navigation }) {
                                 <ActivityIndicator color="#fff" />
                             ) : (
                                 <Text style={styles.primaryButtonText}>
-                                    {editingId ? 'Update Report' : 'Submit Report'}
+                                    {editingId ? t('Update Report') : t('Submit Report')}
                                 </Text>
                             )}
                         </TouchableOpacity>
@@ -436,13 +363,13 @@ export default function ReportProblem({ navigation }) {
                                     style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
                                     onPress={closeModal}
                                 >
-                                    <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+                                    <Text style={[styles.modalButtonText, { color: colors.text }]}>{t('Cancel')}</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
                                     style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
                                     onPress={confirmDelete}
                                 >
-                                    <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+                                    <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('Delete')}</Text>
                                 </TouchableOpacity>
                             </View>
                         ) : (
@@ -450,7 +377,7 @@ export default function ReportProblem({ navigation }) {
                                 style={[styles.modalButton, { backgroundColor: colors.primary, width: '100%' }]}
                                 onPress={closeModal}
                             >
-                                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Okay</Text>
+                                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('Okay')}</Text>
                             </TouchableOpacity>
                         )}
                     </View>

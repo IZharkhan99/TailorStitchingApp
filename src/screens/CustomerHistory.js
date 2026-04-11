@@ -10,14 +10,8 @@ import {
   StatusBar,
   Dimensions
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  getDocsFromCache,
-  getDocsFromServer,
-  getDocs
-} from '@react-native-firebase/firestore';
+import { getHistory } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { useFocusEffect } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -28,21 +22,10 @@ const { width } = Dimensions.get('window');
 const PLACEHOLDER_AVATAR = 'https://via.placeholder.com/150';
 
 const CustomerHistory = () => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
-  // Modernized Color Palette (Matching Reference)
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    border: isDark ? '#333333' : '#E5E7EB',
-    primary: '#007AFF',
-    shadow: isDark ? '#000000' : '#8898AA',
-    success: '#34C759',
-    badgeBg: isDark ? '#2C2C2C' : '#F0F7FF',
-  };
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   const [finishedOrders, setFinishedOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -61,64 +44,29 @@ const CustomerHistory = () => {
       const uniquePhone = session?.phone;
       if (!uniquePhone) return;
 
-      const app = getApp();
-      const db = getFirestore(app);
-      const colRef = collection(db, 'UsersData', uniquePhone, 'PlaceOrders');
-
-      let querySnapshot;
-      try {
-        // 1. Attempt Cache
-        querySnapshot = await getDocsFromCache(colRef);
-        if (querySnapshot.empty) throw new Error('Cache empty, trying server');
-      } catch (e) {
-        // 2. Fallback to Server
-        console.log('Fetching history from server...');
-        querySnapshot = await getDocsFromServer(colRef);
-      }
-
+      const { data } = await getHistory(uniquePhone);
+      
       const grouped = {};
-      querySnapshot.forEach(docSnap => {
-        const data = docSnap.data();
+      (data || []).forEach(order => {
+        const key = `${order.name || 'Unknown'}|${order.phone || 'No Phone'}`;
         
-        // Safety check for orders array
-        if (data.orders && Array.isArray(data.orders)) {
-          const validFinishedOrders = data.orders.filter(
-            order => order.Status === 'Finished'
-          );
-
-          if (validFinishedOrders.length > 0) {
-            // Create a unique key for grouping
-            const key = `${data.name || 'Unknown'}|${data.phone || 'No Phone'}`;
-            
-            if (!grouped[key]) {
-              grouped[key] = {
-                id: docSnap.id,
-                name: data.name || 'Unknown User',
-                phone: data.phone || '',
-                address: data.address || '',
-                image: data.image || null,
-                orders: validFinishedOrders,
-              };
-            } else {
-              grouped[key].orders = grouped[key].orders.concat(validFinishedOrders);
-            }
-          }
+        if (!grouped[key]) {
+          grouped[key] = {
+            id: order.id,
+            name: order.name || 'Unknown User',
+            phone: order.phone || '',
+            address: order.address || '',
+            image: order.image || null,
+            orders: [order],
+          };
+        } else {
+          grouped[key].orders.push(order);
         }
       });
 
       setFinishedOrders(Object.values(grouped));
     } catch (e) {
       console.error('Error fetching history:', e);
-      // Final fallback if everything fails
-      try {
-         const session = await getUserSession();
-         const db = getFirestore();
-         const colRef = collection(db, 'UsersData', session?.phone, 'PlaceOrders');
-         const snap = await getDocs(colRef);
-         // Logic repetition omitted for brevity, essentially allows standard fetch
-      } catch (finalErr) {
-         console.error('Critical fetch failure', finalErr);
-      }
     } finally {
       setLoading(false);
     }
@@ -126,11 +74,14 @@ const CustomerHistory = () => {
 
   const renderItem = ({ item }) => {
     // Calculate stats
-    const totalPaid = item.orders.reduce((sum, order) => sum + (parseInt(order.AmountStatus?.Paid || 0)), 0);
+    const totalPaid = item.orders.reduce((sum, order) => {
+      const paid = order.paid_amount || order.AmountStatus?.Paid || 0;
+      return sum + parseInt(paid);
+    }, 0);
     const totalOrders = item.orders.length;
     
     // Get latest completion date for display
-    const lastDate = item.orders[0]?.CompletedAt || '';
+    const lastDate = item.orders[0]?.delivery_date || item.orders[0]?.CompletedAt || '';
 
     return (
       <View style={[styles.compactCard, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
@@ -159,15 +110,15 @@ const CustomerHistory = () => {
 
         {/* Compact Stats Row */}
         <View style={[styles.statsRow, { borderTopColor: colors.border, backgroundColor: colors.badgeBg }]}>
-           <View style={styles.statItem}>
-              <Text style={[styles.statLabel, { color: colors.subText }]}>Total Orders</Text>
-              <Text style={[styles.statValue, { color: colors.text }]}>{totalOrders}</Text>
-           </View>
-           <View style={[styles.verticalDivider, { backgroundColor: colors.border }]} />
-           <View style={styles.statItem}>
-              <Text style={[styles.statLabel, { color: colors.subText }]}>Total Paid</Text>
-              <Text style={[styles.statValue, { color: colors.success }]}>Rs. {totalPaid}</Text>
-           </View>
+            <View style={styles.statItem}>
+               <Text style={[styles.statLabel, { color: colors.subText }]}>{t('Total Orders')}</Text>
+               <Text style={[styles.statValue, { color: colors.text }]}>{totalOrders}</Text>
+            </View>
+            <View style={[styles.verticalDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.statItem}>
+               <Text style={[styles.statLabel, { color: colors.subText }]}>{t('Total Paid')}</Text>
+               <Text style={[styles.statValue, { color: colors.success }]}>Rs. {totalPaid}</Text>
+            </View>
         </View>
       </View>
     );
@@ -190,7 +141,7 @@ const CustomerHistory = () => {
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
-              <Text style={[styles.emptyText, { color: colors.subText }]}>No finished orders found.</Text>
+              <Text style={[styles.emptyText, { color: colors.subText }]}>{t('No finished orders found.')}</Text>
             </View>
           }
         />

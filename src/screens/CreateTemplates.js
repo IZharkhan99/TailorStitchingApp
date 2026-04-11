@@ -17,19 +17,9 @@ import {
   Platform,
   RefreshControl
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  getDocs,
-  setDoc,
-  doc,
-  updateDoc,
-  deleteDoc,
-  getDocsFromCache,
-  getDocsFromServer,
-  query
-} from '@react-native-firebase/firestore';
+import { getTemplates, saveTemplate, deleteTemplate, updateProfile } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
+import { useFocusEffect } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 import normalizePhone from '../Components/normalizePhone';
 import AppIcons from '../Components/AppIcons';
@@ -69,27 +59,10 @@ const iconCategories = {
 const iconList = Object.values(iconCategories).flat();
 
 export default function CreateTemplates({ navigation }) {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
-  // Unified Color Palette (Matching Reference)
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    highlightCard: isDark ? '#252525' : '#E8F4FF',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    shadow: isDark ? '#000000' : '#8898AA',
-    iconTint: isDark ? '#FFFFFF' : '#1A1A1A',
-  };
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   // State Management
   const [templates, setTemplates] = useState([]);
@@ -117,42 +90,16 @@ export default function CreateTemplates({ navigation }) {
   // Delete State
   const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'template' | 'row' | 'section' | 'option', data: any, index: number }
 
-  useEffect(() => {
-    fetchTemplates();
-  }, []);
-
-  // --- FIREBASE LOGIC: Cache-First Strategy (with Refresh Support) ---
+  // --- LOGIC: migration to dataService ---
   const fetchTemplates = async (isRefresh = false) => {
     try {
       if (!isRefresh) setLoading(true);
       const session = await getUserSession();
       const userPhone = normalizePhone(session?.phone);
-      if (!userPhone) throw new Error('Session invalid');
+      if (!userPhone) return;
 
-      const app = getApp();
-      const db = getFirestore(app);
-      const colRef = collection(db, 'UsersData', userPhone, 'TemplatesData');
-
-      let snapshot;
-      if (isRefresh) {
-        // Force server fetch on pull-to-refresh
-        snapshot = await getDocsFromServer(colRef);
-      } else {
-        // Cache-first strategy for initial load
-        try {
-          snapshot = await getDocsFromCache(colRef);
-          if (snapshot.empty) throw new Error('Cache empty');
-        } catch (e) {
-          console.log('Fetching templates from server...');
-          snapshot = await getDocsFromServer(colRef);
-        }
-      }
-
-      const data = snapshot.docs.map(doc => ({
-        name: doc.id,
-        ...doc.data(),
-      }));
-      setTemplates(data);
+      const { data } = await getTemplates(userPhone, isRefresh);
+      setTemplates(data || []);
     } catch (error) {
       console.error('Error fetching templates:', error);
     } finally {
@@ -161,35 +108,37 @@ export default function CreateTemplates({ navigation }) {
     }
   };
 
+  useFocusEffect(
+    useCallback(() => {
+      fetchTemplates();
+    }, [])
+  );
+
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     fetchTemplates(true);
   }, []);
 
-  const saveTemplate = async () => {
+  const saveTemplateInternal = async () => {
     try {
-      const nameToSave = designName?.trim() || templateDocId?.trim();
+      const nameToSave = designName?.trim();
       if (!nameToSave) {
-        Alert.alert('Validation', 'Template name is required.');
+        Alert.alert(t('Validation'), t('Template name is required.'));
         return;
       }
 
       if (measurementFields.length === 0 && step2Items.length === 0) {
-        Alert.alert('Validation', 'Please add at least one measurement or feature.');
+        Alert.alert(t('Validation'), t('Please add at least one measurement or feature.'));
         return;
       }
 
       const session = await getUserSession();
       const userPhone = normalizePhone(session?.phone);
-      const app = getApp();
-      const db = getFirestore(app);
 
       // Format Data
-      const measurementRows = measurementFields.map(row => ({
+      const measurements = measurementFields.map(row => ({
         fieldName: row.placeholder,
         iconName: row.image?.name,
-        value: row.value || '',
-        x: '', y: '', z: '' // Maintaining schema compatibility
       }));
 
       const sectionOptions = {};
@@ -203,7 +152,7 @@ export default function CreateTemplates({ navigation }) {
         }
       });
 
-      const garmentFeatures = Object.entries(sectionOptions).map(([section, options]) => ({
+      const garment_features = Object.entries(sectionOptions).map(([section, options]) => ({
         section,
         options: options.map(opt => ({
           name: opt.label,
@@ -211,28 +160,27 @@ export default function CreateTemplates({ navigation }) {
         })),
       }));
 
-      const payload = {
-        designName: nameToSave,
-        measurements: measurementRows,
-        garmentFeatures,
-      };
+      await saveTemplate({
+        tailor_phone: userPhone,
+        design_type: nameToSave,
+        measurements,
+        garment_features,
+      });
 
-      // Save to Firestore
-      const docRef = doc(db, 'UsersData', userPhone, 'TemplatesData', nameToSave);
-      await setDoc(docRef, payload);
+      // Update flags (optimistic update to profile via Supabase)
+      await updateProfile(userPhone, {
+        garments_feature: true,
+        measurement_feature: true
+      });
 
-      // Update User Flags
-      const userRef = doc(db, 'UsersData', userPhone);
-      await updateDoc(userRef, { garmentsFeature: true, measurementFeature: true });
-
-      Alert.alert('Success', 'Template saved successfully.');
+      Alert.alert(t('Success'), t('Template saved successfully.'));
       resetEditor();
       setIsEditorVisible(false);
       fetchTemplates();
 
     } catch (error) {
       console.error('Save error:', error);
-      Alert.alert('Error', 'Failed to save template.');
+      Alert.alert(t('Error'), t('Failed to save template.'));
     }
   };
 
@@ -241,25 +189,19 @@ export default function CreateTemplates({ navigation }) {
 
     try {
       if (deleteTarget.type === 'template') {
-        const session = await getUserSession();
-        const userPhone = normalizePhone(session?.phone);
-        const db = getFirestore();
-        const docRef = doc(db, 'UsersData', userPhone, 'TemplatesData', deleteTarget.data);
-        await deleteDoc(docRef);
+        await deleteTemplate(deleteTarget.data);
         fetchTemplates();
       } else if (deleteTarget.type === 'row') {
         setMeasurementFields(prev => prev.filter((_, i) => i !== deleteTarget.index));
       } else if (deleteTarget.type === 'section' || deleteTarget.type === 'option') {
         setStep2Items(prev => prev.filter((_, i) => i !== deleteTarget.index));
       }
-      // Note: Immediate Firestore update for row/section deletes during edit was removed for simplicity/atomicity.
-      // Users must hit "Update" to persist deletion of rows inside a template to save writes.
 
       setIsDeleteModalVisible(false);
       setDeleteTarget(null);
     } catch (error) {
       console.error("Delete error", error);
-      Alert.alert("Error", "Could not delete item.");
+      Alert.alert(t("Error"), t("Could not delete item."));
     }
   };
 
@@ -275,8 +217,8 @@ export default function CreateTemplates({ navigation }) {
   const openEditor = (template = null) => {
     resetEditor();
     if (template) {
-      setDesignName(template.designName || template.name);
-      setTemplateDocId(template.name);
+      setDesignName(template.design_type);
+      setTemplateDocId(template.id);
       setIsUpdateMode(true);
 
       // Map Measurements
@@ -289,7 +231,7 @@ export default function CreateTemplates({ navigation }) {
 
       // Map Features
       let items = [];
-      (template.garmentFeatures || []).forEach(sec => {
+      (template.garment_features || []).forEach(sec => {
         items.push({ type: 'section', label: sec.section });
         (sec.options || []).forEach((opt, idx) => {
           items.push({
@@ -369,10 +311,10 @@ export default function CreateTemplates({ navigation }) {
         ) : (
           <FlatList
             data={templates}
-            keyExtractor={item => item.name}
+            keyExtractor={item => item.id}
             contentContainerStyle={{ paddingBottom: 80 }}
             ListEmptyComponent={
-              <Text style={[styles.emptyText, { color: colors.subText }]}>No templates found. Create one!</Text>
+              <Text style={[styles.emptyText, { color: colors.subText }]}>{t('No templates found. Create one!')}</Text>
             }
             refreshControl={
               <RefreshControl
@@ -386,14 +328,14 @@ export default function CreateTemplates({ navigation }) {
               <TouchableOpacity
                 style={[styles.templateCard, { backgroundColor: colors.card, shadowColor: colors.shadow, borderColor: colors.border }]}
                 onPress={() => openEditor(item)}
-                onLongPress={() => promptDelete('template', item.name)}
+                onLongPress={() => promptDelete('template', item.id)}
               >
                 <View style={styles.cardIcon}>
                   <Text style={{ fontSize: 24 }}>📄</Text>
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>{item.name}</Text>
-                  <Text style={[styles.cardSubtitle, { color: colors.subText }]}>Tap to edit, Hold to delete</Text>
+                  <Text style={[styles.cardTitle, { color: colors.text }]}>{item.design_type}</Text>
+                  <Text style={[styles.cardSubtitle, { color: colors.subText }]}>{t('Tap to edit, Hold to delete')}</Text>
                 </View>
                 <Text style={[styles.chevron, { color: colors.subText }]}>›</Text>
               </TouchableOpacity>
@@ -532,8 +474,8 @@ export default function CreateTemplates({ navigation }) {
                 </View>
               )}
 
-              <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={saveTemplate}>
-                <Text style={styles.primaryBtnText}>{isUpdateMode ? 'Update Template' : 'Save Template'}</Text>
+                <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={saveTemplateInternal}>
+                <Text style={styles.primaryBtnText}>{isUpdateMode ? t('Update Template') : t('Save Template')}</Text>
               </TouchableOpacity>
               <View style={{ height: 40 }} />
             </ScrollView>

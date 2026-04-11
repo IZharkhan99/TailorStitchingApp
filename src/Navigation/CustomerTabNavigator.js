@@ -18,8 +18,7 @@ import CustomerProfile from '../screens/CustomerProfile';
 import Tailors from '../screens/Tailors';
 import AppIcons from '../Components/AppIcons';
 import { getUserSession } from '../Components/getUserSession';
-import { db } from '../Firebase/FirebaseConfig';
-import { collection, getDocs, getDoc, doc, onSnapshot } from 'firebase/firestore';
+import { supabase } from '../Supabase/supabaseClient';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 
 const Tab = createBottomTabNavigator();
@@ -63,55 +62,75 @@ const CustomerTabNavigator = ({ navigation }) => {
   useEffect(() => {
     if (!session?.phone) return;
 
-    let unsubscribers = [];
+    let chatChannel = null;
 
     const fetchTailors = async () => {
       try {
         const customerPhone = session.phone;
-        const tailorsRef = collection(db, 'UsersData');
-        const tailorsSnap = await getDocs(tailorsRef);
-        let assigned = [];
 
-        for (const tailorDoc of tailorsSnap.docs) {
-          const tailorData = tailorDoc.data();
-          if (tailorData.Role !== 'Tailor') continue;
+        // Find all tailors who have this customer
+        const { data: customerRecords } = await supabase
+          .from('customers')
+          .select('tailor_phone')
+          .eq('customer_phone', customerPhone);
 
-          const customerRef = doc(
-            db,
-            'UsersData',
-            tailorDoc.id,
-            'Customers',
-            customerPhone
-          );
-          const customerSnap = await getDoc(customerRef);
-          if (customerSnap.exists()) {
-            assigned.push({ ...tailorData, phoneId: tailorDoc.id });
-          }
+        if (!customerRecords || customerRecords.length === 0) {
+          setAssignedTailors([]);
+          return;
         }
+
+        const tailorPhones = customerRecords.map(r => r.tailor_phone);
+
+        // Fetch tailor profiles
+        const { data: tailorProfiles } = await supabase
+          .from('profiles')
+          .select('*')
+          .in('phone', tailorPhones)
+          .eq('role', 'Tailor');
+
+        const assigned = (tailorProfiles || []).map(t => ({
+          Name: t.name,
+          Phone: t.phone,
+          Image: t.image_url,
+          phoneId: t.phone,
+        }));
 
         setAssignedTailors(assigned);
 
-        assigned.forEach((tailor) => {
-          const chatId = [tailor.Phone, customerPhone].sort().join('_');
-          const messagesRef = collection(db, 'Chats', chatId, 'messages');
+        // Fetch unread counts for each tailor
+        const fetchUnreadCounts = async () => {
+          const counts = {};
+          let total = 0;
+          for (const tailor of assigned) {
+            const chatId = [tailor.Phone, customerPhone].sort().join('_');
+            const { count } = await supabase
+              .from('messages')
+              .select('*', { count: 'exact', head: true })
+              .eq('chat_id', chatId)
+              .eq('receiver', customerPhone)
+              .eq('seen', false);
+            const unread = count || 0;
+            counts[tailor.Phone] = unread;
+            total += unread;
+          }
+          setUnreadCounts(counts);
+          setTotalUnread(total);
+        };
 
-          const unsubscribe = onSnapshot(messagesRef, (snapshot) => {
-            let unread = 0;
-            snapshot.docs.forEach((msgDoc) => {
-              const msg = msgDoc.data();
-              if (msg.receiver === customerPhone && !msg.seen) unread++;
-            });
+        await fetchUnreadCounts();
 
-            setUnreadCounts((prev) => {
-              const newCounts = { ...prev, [tailor.Phone]: unread };
-              const total = Object.values(newCounts).reduce((a, b) => a + b, 0);
-              setTotalUnread(total);
-              return newCounts;
-            });
-          });
+        // Subscribe to real-time message changes
+        chatChannel = supabase
+          .channel('customer-chat-badges')
+          .on('postgres_changes', {
+            event: '*',
+            schema: 'public',
+            table: 'messages',
+          }, () => {
+            fetchUnreadCounts();
+          })
+          .subscribe();
 
-          unsubscribers.push(unsubscribe);
-        });
       } catch (err) {
         console.log('Error fetching assigned tailors:', err);
       }
@@ -120,7 +139,7 @@ const CustomerTabNavigator = ({ navigation }) => {
     fetchTailors();
 
     return () => {
-      unsubscribers.forEach((unsub) => unsub && unsub());
+      if (chatChannel) supabase.removeChannel(chatChannel);
     };
   }, [session]);
 
@@ -144,9 +163,12 @@ const CustomerTabNavigator = ({ navigation }) => {
   const openChat = async (tailor) => {
     if (!session?.phone) return;
 
-    const userDocRef = doc(db, 'UsersData', session.phone);
-    const userSnap = await getDoc(userDocRef);
-    const userData = userSnap.data();
+    // Fetch current user's profile from Supabase
+    const { data: userData } = await supabase
+      .from('profiles')
+      .select('phone, name, image_url')
+      .eq('phone', session.phone)
+      .single();
 
     const chatId = [session.phone, tailor.Phone].sort().join('_');
 
@@ -155,9 +177,9 @@ const CustomerTabNavigator = ({ navigation }) => {
       receiverPhone: tailor.Phone,
       receiverName: tailor.Name,
       receiverImage: tailor.Image,
-      senderPhone: userData.Phone,
-      senderName: userData.Name,
-      senderImage: userData.Image,
+      senderPhone: userData?.phone || session.phone,
+      senderName: userData?.name || '',
+      senderImage: userData?.image_url || '',
     });
 
     setModalVisible(false);

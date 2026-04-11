@@ -19,19 +19,8 @@ import {
   Platform,
   RefreshControl
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  doc,
-  getDocsFromCache,
-  getDocsFromServer,
-  getDocs,
-  serverTimestamp,
-} from '@react-native-firebase/firestore';
+import { getFabrics, saveFabric, updateFabric, deleteFabric } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { useFocusEffect } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -67,26 +56,10 @@ const FeedbackModal = ({ visible, title, message, type, onClose, colors }) => {
 const { width } = Dimensions.get('window');
 
 export default function FabricInventory({ navigation }) {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
-  // Modernized Color Palette based on Reference
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    highlightCard: isDark ? '#252525' : '#E8F4FF',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    shadow: isDark ? '#000000' : '#8898AA',
-  };
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   const [fabrics, setFabrics] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -137,41 +110,10 @@ export default function FabricInventory({ navigation }) {
 
       if (!isRefresh) setLoading(true);
 
-      const db = getFirestore();
-      const colRef = collection(db, 'UsersData', phone, 'Fabrices');
-
-      let snapshot;
-      if (isRefresh) {
-        // Force server fetch on pull-to-refresh
-        snapshot = await getDocsFromServer(colRef);
-      } else {
-        try {
-          // 1. Attempt to read from cache first
-          snapshot = await getDocsFromCache(colRef);
-          if (snapshot.empty) {
-            throw new Error('Cache empty');
-          }
-        } catch (e) {
-          // 2. Fallback to server
-          console.log('Fetching fabrics from server...');
-          snapshot = await getDocsFromServer(colRef);
-        }
-      }
-
-      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setFabrics(data);
+      const { data } = await getFabrics(phone, isRefresh);
+      setFabrics(data || []);
     } catch (error) {
       console.error('Error fetching fabrics:', error);
-      // Final fallback
-      try {
-        const session = await getUserSession();
-        const db = getFirestore();
-        const snapshot = await getDocs(collection(db, 'UsersData', session?.phone, 'Fabrices'));
-        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setFabrics(data);
-      } catch (finalErr) {
-        console.error('Final fallback failed', finalErr);
-      }
     } finally {
       if (isRefresh) setRefreshing(false);
       else setLoading(false);
@@ -260,7 +202,7 @@ export default function FabricInventory({ navigation }) {
 
   const handleSave = async () => {
     if (!form.brand || !form.type || !form.color || !form.pricePerMeter || !form.quantity) {
-      Alert.alert('Validation', 'Brand, Type, Color, Price, and Quantity are required.');
+      Alert.alert(t('Validation'), t('Brand, Type, Color, Price, and Quantity are required.'));
       return;
     }
 
@@ -268,34 +210,30 @@ export default function FabricInventory({ navigation }) {
       setUploading(true);
       const session = await getUserSession();
       const phone = session?.phone;
-      const db = getFirestore();
-      const colRef = collection(db, 'UsersData', phone, 'Fabrices');
 
-      // Images are already uploaded and stored as URLs in form.images
       const payload = {
+        tailor_phone: phone,
         ...form,
         pricePerMeter: parseFloat(form.pricePerMeter) || 0,
         quantity: parseFloat(form.quantity) || 0,
-        updatedAt: serverTimestamp(),
       };
 
       if (isEditing && selectedFabric) {
-        await updateDoc(doc(db, 'UsersData', phone, 'Fabrices', selectedFabric.id), payload);
+        await updateFabric(selectedFabric.id, payload);
       } else {
-        payload.createdAt = serverTimestamp();
-        await addDoc(colRef, payload);
+        await saveFabric(payload);
       }
 
       resetForm();
       fetchFabrics();
       showFeedback(
-        isEditing ? 'Updated!' : 'Saved!',
-        isEditing ? 'Fabric updated successfully.' : 'New fabric added to inventory.',
+        isEditing ? t('Updated!') : t('Saved!'),
+        isEditing ? t('Fabric updated successfully.') : t('New fabric added to inventory.'),
         'success'
       );
     } catch (e) {
       console.error('Save error:', e);
-      Alert.alert('Error', 'Failed to save fabric.');
+      Alert.alert(t('Error'), t('Failed to save fabric.'));
     } finally {
       setUploading(false);
     }
@@ -304,38 +242,15 @@ export default function FabricInventory({ navigation }) {
   const handleDelete = async () => {
     if (!selectedFabric) return;
     try {
-      const session = await getUserSession();
-      const phone = session?.phone;
-      const db = getFirestore();
-
-      // 🗑️ Delete associated images from Supabase Storage first
-      if (selectedFabric.images && selectedFabric.images.length > 0) {
-        const folderPath = `Fabrices/${phone}`;
-        const filesToDelete = selectedFabric.images.map(url => {
-          const parts = url.split(`/${folderPath}/`);
-          return parts.length > 1 ? `${folderPath}/${parts[1]}` : null;
-        }).filter(Boolean);
-
-        if (filesToDelete.length > 0) {
-          const { error: storageError } = await supabase.storage
-            .from('StitchUserImages')
-            .remove(filesToDelete);
-          if (storageError) {
-            console.warn('Supabase image delete warning:', storageError.message);
-          }
-        }
-      }
-
-      // 🗑️ Then delete the Firestore document
-      await deleteDoc(doc(db, 'UsersData', phone, 'Fabrices', selectedFabric.id));
+      await deleteFabric(selectedFabric.id);
 
       setShowDeleteModal(false);
       setSelectedFabric(null);
       fetchFabrics();
-      showFeedback('Deleted', 'Fabric removed from inventory.', 'success');
+      showFeedback(t('Deleted'), t('Fabric removed from inventory.'), 'success');
     } catch (e) {
       console.error('Delete error:', e);
-      Alert.alert('Error', 'Failed to delete fabric.');
+      Alert.alert(t('Error'), t('Failed to delete fabric.'));
     }
   };
 
@@ -443,7 +358,7 @@ export default function FabricInventory({ navigation }) {
             />
           }
           ListEmptyComponent={
-            <Text style={[styles.emptyText, { color: colors.subText }]}>No fabrics found.</Text>
+            <Text style={[styles.emptyText, { color: colors.subText }]}>{t('No fabrics found.')}</Text>
           }
         />
       )}
@@ -470,7 +385,7 @@ export default function FabricInventory({ navigation }) {
             <View style={styles.dragIndicator} />
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>
-                {isEditing ? 'Edit Fabric' : 'New Fabric'}
+                {isEditing ? t('Edit Fabric') : t('New Fabric')}
               </Text>
               <TouchableOpacity onPress={() => setShowFormModal(false)}>
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
@@ -581,7 +496,7 @@ export default function FabricInventory({ navigation }) {
                 {uploading ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
-                  <Text style={styles.primaryButtonText}>{isEditing ? 'Update Fabric' : 'Save Fabric'}</Text>
+                  <Text style={styles.primaryButtonText}>{isEditing ? t('Update Fabric') : t('Save Fabric')}</Text>
                 )}
               </TouchableOpacity>
             </ScrollView>
@@ -601,9 +516,9 @@ export default function FabricInventory({ navigation }) {
             <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
               <Text style={{ fontSize: 32 }}>⚠️</Text>
             </View>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Delete Fabric</Text>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('Delete Fabric')}</Text>
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
-              Are you sure you want to delete this fabric from your inventory?
+              {t('Are you sure you want to delete this fabric from your inventory?')}
             </Text>
 
             <View style={styles.modalActionRow}>
@@ -611,13 +526,13 @@ export default function FabricInventory({ navigation }) {
                 style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
                 onPress={() => setShowDeleteModal(false)}
               >
-                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>{t('Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
                 onPress={handleDelete}
               >
-                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('Delete')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -984,4 +899,4 @@ const feedbackStyles = StyleSheet.create({
   },
 });
 
-//there is issue related to stored images in supabase and firebase will fix soon
+//TODO: fix issue related to stored images in supabase

@@ -18,15 +18,8 @@ import {
   Platform,
   Switch,
 } from 'react-native';
-import {
-  getFirestore,
-  collection,
-  getDocsFromCache,
-  getDocsFromServer,
-  doc,
-  updateDoc,
-  getDoc,
-} from '@react-native-firebase/firestore';
+import { getProfile, getCosts, getOrders, updateOrder } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 import Share from 'react-native-share';
 import { getUserSession } from '../Components/getUserSession';
@@ -44,29 +37,8 @@ const icons = {
 };
 
 const CompleteOrder = ({ navigation }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
-
-  // --- THEME & COLORS ---
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    urgent: '#FF3B30',
-    highlight: isDark ? '#1A2A3A' : '#E0F7FF',
-    overlay: 'rgba(0,0,0,0.6)',
-    dragIndicator: isDark ? '#404040' : '#E5E7EB',
-    avatarBg: isDark ? '#333333' : '#EEEEEE',
-  };
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
   // --- STATE ---
   const [orders, setOrders] = useState([]);
@@ -121,37 +93,25 @@ const CompleteOrder = ({ navigation }) => {
   // --- DATA LOADING ---
   const fetchData = async () => {
     try {
-      const db = getFirestore();
       const session = await getUserSession();
       const shopPhone = session?.phone;
       if (!shopPhone) return;
 
       // 1. Fetch Shop Name
-      const userDocRef = doc(db, 'UsersData', shopPhone);
-      getDoc(userDocRef).then(docSnap => {
-        if (docSnap.exists()) {
-          setShopName(docSnap.data().Name || 'Prime Tailor App');
-        }
-      }).catch(err => console.log('Error fetching shop name:', err));
+      const profile = await getProfile(shopPhone);
+      if (profile) setShopName(profile.name || 'Prime Tailor App');
 
       // 2. Fetch Cost List
-      const costListRef = collection(db, 'UsersData', shopPhone, 'CostList');
-      let snapshot;
-      try {
-        snapshot = await getDocsFromCache(costListRef);
-      } catch (e) {
-        snapshot = await getDocsFromServer(costListRef);
-      }
-      if (snapshot.empty) snapshot = await getDocsFromServer(costListRef);
-
+      const { data: costs } = await getCosts(shopPhone);
       const costData = {};
-      snapshot.forEach(docSnap => {
-        const data = docSnap.data();
-        const type = data.type?.toLowerCase();
-        if (type && data.amount != null) {
-          costData[type] = data.amount;
-        }
-      });
+      if (costs) {
+        costs.forEach(item => {
+          const type = item.type?.toLowerCase();
+          if (type && item.amount != null) {
+            costData[type] = item.amount;
+          }
+        });
+      }
       setCostList(costData);
     } catch (error) {
       console.error('Failed to fetch data', error);
@@ -167,37 +127,31 @@ const CompleteOrder = ({ navigation }) => {
       const uniquePhone = session?.phone;
       if (!uniquePhone) return;
 
-      const db = getFirestore();
-      const ordersRef = collection(db, 'UsersData', uniquePhone, 'PlaceOrders');
-
-      let querySnapshot;
-      if (isRefresh) {
-        querySnapshot = await getDocsFromServer(ordersRef);
-      } else {
-        try {
-          querySnapshot = await getDocsFromCache(ordersRef);
-        } catch (e) {
-          querySnapshot = await getDocsFromServer(ordersRef);
-        }
-        if (querySnapshot.empty) querySnapshot = await getDocsFromServer(ordersRef);
-      }
+      const { data } = await getOrders(uniquePhone, { status: 'complete' }, isRefresh);
 
       const grouped = {};
-      querySnapshot.forEach(docSnap => {
-        const data = docSnap.data();
-        const customer = { id: docSnap.id, ...data };
-
-        if (customer.orders && Array.isArray(customer.orders)) {
-          const completeOrders = customer.orders.filter(o => o.Status === 'complete');
-          if (completeOrders.length > 0) {
-            const key = `${customer.name}_${customer.phone}`;
-            if (!grouped[key]) {
-              grouped[key] = { ...customer, orders: completeOrders };
-            } else {
-              grouped[key].orders = grouped[key].orders.concat(completeOrders);
-            }
-          }
+      data.forEach(o => {
+        const key = `${o.customer_name}_${o.customer_phone}`;
+        if (!grouped[key]) {
+          grouped[key] = {
+            id: o.customer_phone,
+            name: o.customer_name,
+            phone: o.customer_phone,
+            address: o.customer_address,
+            image: o.customer_image,
+            orders: []
+          };
         }
+        
+        grouped[key].orders.push({
+          ...o,
+          Status: o.status,
+          orderTypeBottom: o.order_type_bottom,
+          price: o.amount,
+          fabricCost: o.fabric_cost,
+          fabricCalculation: o.fabric_calculation,
+          orderType: o.order_type_top || (o.is_urgent ? 'Urgent' : 'Normal')
+        });
       });
 
       const groupedArray = Object.values(grouped);
@@ -455,28 +409,15 @@ const CompleteOrder = ({ navigation }) => {
         return;
       }
 
-      const db = getFirestore();
-      const orderDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedOrder.id);
-      const docSnap = await getDoc(orderDocRef);
-
-      if (!docSnap.exists()) {
-        Alert.alert('Error', 'Order not found');
-        return;
-      }
-
-      const existingData = docSnap.data();
-      const allOrders = existingData.orders || [];
-
       // Calculate discount per item
       const discountVal = hasUnpaidItems ? 0 : (parseFloat(discount) || 0);
       const discountPerItem = selectedCount > 0 ? discountVal / selectedCount : 0;
 
-      const updatedOrders = allOrders.map(order => {
-        const matchIndex = selectedOrder.orders.findIndex(o => o.id === order.id);
-        // Process only if matched AND selected
-        if (matchIndex !== -1 && orderAmounts[matchIndex].isSelected) {
-          const enteredPaid = Number(orderAmounts[matchIndex]?.paid || 0);
-          const enteredUnpaid = Number(orderAmounts[matchIndex]?.unpaid || 0);
+      for (let i = 0; i < selectedOrder.orders.length; i++) {
+        const order = selectedOrder.orders[i];
+        if (orderAmounts[i].isSelected) {
+          const enteredPaid = Number(orderAmounts[i]?.paid || 0);
+          const enteredUnpaid = Number(orderAmounts[i]?.unpaid || 0);
 
           // Apply discount to the paid amount if applicable
           const finalPaid = Math.max(enteredPaid - discountPerItem, 0);
@@ -487,21 +428,18 @@ const CompleteOrder = ({ navigation }) => {
             address: receiverAddress
           } : null;
 
-          return {
-            ...order,
-            Status: 'Finished',
-            AmountStatus: { Paid: finalPaid, Unpaid: enteredUnpaid },
-            completeAt: formatDateTime(),
-            discountApplied: discountPerItem.toFixed(2),
-            receivedBy: receiverInfo,
-            isRated: false,
-            rating: 0
-          };
+          await updateOrder(order.id, {
+            status: 'Finished',
+            paid_advance: finalPaid,
+            amount_status: enteredUnpaid > 0 ? 'Unpaid' : 'Paid',
+            complete_date: formatDateTime(),
+            // Store receipt specific notes in instructions if needed
+            additional_instructions: receiverInfo ? 
+              (order.additional_instructions || '') + `\n[Received by: ${receiverInfo.name} - ${receiverInfo.phone}]` 
+              : order.additional_instructions
+          });
         }
-        return order;
-      });
-
-      await updateDoc(orderDocRef, { orders: updatedOrders });
+      }
 
       SendPushNotification(
         selectedOrder.phone,

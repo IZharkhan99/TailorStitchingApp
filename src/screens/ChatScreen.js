@@ -11,35 +11,23 @@ import {
   Platform,
   Alert,
 } from 'react-native';
-import {
-  collection,
-  doc,
-  addDoc,
-  setDoc,
-  getDoc,
-  query,
-  orderBy,
-  onSnapshot,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { getUserSession } from '../Components/getUserSession';
-import { db } from '../Firebase/FirebaseConfig';
+import { 
+  getMessages, 
+  sendMessage, 
+  subscribeToMessages, 
+  subscribeToTyping, 
+  updateTypingStatus,
+  getProfile
+} from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import SendPushNotification from '../Components/SendPushNotification';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 
 const ChatScreen = ({ route }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
-  const colors = {
-    background: isDark ? '#121212' : '#f8fcff',
-    card: isDark ? '#1E1E1E' : '#ffffff',
-    text: isDark ? '#ffffff' : '#222222',
-    subText: isDark ? '#bbbbbb' : '#777777',
-    inputBg: isDark ? '#2C2C2C' : '#ffffff',
-    placeholder: isDark ? '#888888' : 'gray',
-    border: isDark ? '#333333' : '#cccccc',
-  };
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   const {
     chatId: paramChatId = '',
@@ -62,57 +50,44 @@ const ChatScreen = ({ route }) => {
     getUserSession().then(setSession);
   }, []);
 
+  // Session handled in AuthContext, but we can still fetch if needed
   useEffect(() => {
-    if (!receiverPhone) return;
-    const unsubscribe = onSnapshot(doc(db, 'UsersData', receiverPhone), snap => {
-      setReceiverOnline(snap.exists() && snap.data()?.online === true);
-    });
-    return () => unsubscribe();
-  }, [receiverPhone]);
-
-  useEffect(() => {
-    if (!session) return;
-    const userRef = doc(db, 'UsersData', session.phone);
-    setDoc(userRef, { online: true }, { merge: true });
-    return () => {
-      setDoc(userRef, { online: false }, { merge: true });
-    };
-  }, [session]);
+    getUserSession().then(setSession);
+  }, []);
 
   const chatId = paramChatId || (session && receiverPhone && [session.phone, receiverPhone].sort().join('_'));
 
   useEffect(() => {
     if (!session || !chatId) return;
 
-    const messagesRef = collection(db, 'Chats', chatId, 'messages');
-    const q = query(messagesRef, orderBy('timestamp', 'asc'));
+    // 1. Initial Fetch
+    const fetchMsgs = async () => {
+        const { data } = await getMessages(chatId, true);
+        setMessages(data || []);
+    };
+    fetchMsgs();
 
-    const unsubscribe = onSnapshot(q, snapshot => {
-      const msgs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setMessages(msgs);
-
-      // Mark received messages as seen
-      snapshot.docs.forEach(async docSnap => {
-        const msg = docSnap.data();
-        if (msg.receiver === session.phone && !msg.seen) {
-          await setDoc(doc(db, 'Chats', chatId, 'messages', docSnap.id), { seen: true }, { merge: true });
-        }
-      });
+    // 2. Subscribe to new messages
+    const messageSub = subscribeToMessages(chatId, (newMsg) => {
+        setMessages(prev => [...prev, newMsg]);
     });
 
-    const unsubscribeTyping = onSnapshot(doc(db, 'Chats', chatId, 'typing', receiverPhone), snap => {
-      setIsTyping(snap.exists() && snap.data()?.typing === true);
+    // 3. Subscribe to typing status
+    const typingSub = subscribeToTyping(chatId, (status) => {
+        if (status.user_phone === receiverPhone) {
+            setIsTyping(status.typing);
+        }
     });
 
     return () => {
-      unsubscribe();
-      unsubscribeTyping();
+      messageSub.unsubscribe();
+      typingSub.unsubscribe();
     };
   }, [session, chatId, receiverPhone]);
 
   const updateTyping = async typing => {
     if (!session || !chatId) return;
-    await setDoc(doc(db, 'Chats', chatId, 'typing', session.phone), { typing }, { merge: true });
+    await updateTypingStatus(chatId, session.phone, typing);
   };
 
   const handleInputChange = text => {
@@ -129,83 +104,41 @@ const ChatScreen = ({ route }) => {
     updateTyping(false);
 
     try {
-      const userSnap = await getDoc(doc(db, 'UsersData', session.phone));
-      const userData = userSnap.exists() ? userSnap.data() : {};
-
-      // Use session.phone as the reliable sender ID.
-      // Fallback to userData fields or defaults for name/avatar.
+      const userData = await getProfile(session.phone);
+      
       const senderPhone = session.phone;
-      const senderName = userData.Name || userData.name || session.name || 'User';
-      const senderAvatar = userData.Image || userData.image || '';
+      const senderName = userData?.name || session.name || t('User');
 
-      if (editingMessage) {
-        await setDoc(doc(db, 'Chats', chatId, 'messages', editingMessage.id), { text: textToSend, edited: true }, { merge: true });
-        setEditingMessage(null);
-      } else {
-        const message = {
-          sender: senderPhone,
-          senderName: senderName,
-          senderAvatar: senderAvatar,
-          receiver: receiverPhone,
-          text: textToSend,
-          timestamp: serverTimestamp(),
-          seen: false,
-          delivered: false,
-          deleted: false,
-          edited: false,
-        };
-        await addDoc(collection(db, 'Chats', chatId, 'messages'), message);
-      }
-
-      await setDoc(doc(db, 'Chats', chatId), {
-        users: [session.phone, receiverPhone],
-        lastMessage: textToSend,
-        lastSenderName: senderName,
-        lastTimestamp: serverTimestamp(),
-        userDetails: {
-          [session.phone]: { name: senderName, avatar: senderAvatar },
-          [receiverPhone]: { name: receiverName, avatar: receiverImage },
-        },
-      }, { merge: true });
+      await sendMessage(chatId, {
+        sender: senderPhone,
+        senderName: senderName,
+        receiver: receiverPhone,
+        text: textToSend
+      });
 
       SendPushNotification(
         receiverPhone,
-        'Tailor Stitching App 👔',
-        `You have a new message!`,
+        t('Tailor Stitching App 👔'),
+        t('You have a new message!'),
         { type: 'message', senderPhone: session.phone, senderName: senderName }
       );
     } catch (err) {
       console.error('Failed to send message:', err);
-      Alert.alert('Error', 'Failed to send message.');
+      Alert.alert(t('Error'), t('Failed to send message.'));
     }
   };
 
   const handleLongPress = item => {
-    if (item.deleted) return;
-
-    const isMe = item.sender === session?.phone;
-    const options = [{ text: 'Cancel', style: 'cancel' }];
-
-    if (isMe) {
-      options.push({ text: 'Edit', onPress: () => { setInput(item.text); setEditingMessage(item); } });
-      options.push({
-        text: 'Delete', onPress: async () => {
-          await setDoc(doc(db, 'Chats', chatId, 'messages', item.id), { text: 'This message was deleted', deleted: true }, { merge: true });
-        }
-      });
-    }
-
-    if (options.length > 1) {
-      Alert.alert('Options', 'Choose an action', options);
-    }
+    // Editing and Deleting to be implemented in dataService later
+    return;
   };
 
   const renderItem = ({ item }) => {
     const isMe = item.sender === session?.phone;
 
     let time = '';
-    if (item.timestamp?.seconds) {
-      const date = new Date(item.timestamp.seconds * 1000);
+    if (item.timestamp) {
+      const date = new Date(item.timestamp);
       let hours = date.getHours();
       const minutes = date.getMinutes().toString().padStart(2, '0');
       const ampm = hours >= 12 ? 'PM' : 'AM';
@@ -235,7 +168,7 @@ const ChatScreen = ({ route }) => {
               {item.text}
             </Text>
             <View style={styles.timeRow}>
-              {item.edited && !item.deleted && <Text style={[styles.editedLabel, { color: isMe ? '#eee' : colors.subText }]}>Edited </Text>}
+              {item.edited && !item.deleted && <Text style={[styles.editedLabel, { color: isMe ? '#eee' : colors.subText }]}>{t('Edited')} </Text>}
               <Text style={{ fontSize: 10, color: isMe ? '#eee' : colors.subText }}>{time} </Text>
               {isMe && !item.deleted && <Text style={[styles.tick, { color: tickColor }]}>{tick}</Text>}
             </View>
@@ -247,7 +180,7 @@ const ChatScreen = ({ route }) => {
 
   if (!receiverPhone) return (
     <View style={[styles.centerContainer, { backgroundColor: colors.background }]}>
-      <Text style={{ color: colors.text }}>No chat selected</Text>
+      <Text style={{ color: colors.text }}>{t('No chat selected')}</Text>
     </View>
   );
 
@@ -260,7 +193,7 @@ const ChatScreen = ({ route }) => {
         </View>
         <View style={styles.headerInfo}>
           <Text style={[styles.headerName, { color: colors.text }]}>{receiverName}</Text>
-          <Text style={{ fontSize: 12, color: colors.subText }}>{isTyping ? 'Typing...' : receiverPhone}</Text>
+          <Text style={{ fontSize: 12, color: colors.subText }}>{isTyping ? t('Typing...') : receiverPhone}</Text>
         </View>
         <TouchableOpacity onPress={() => Alert.alert('Call', 'Call functionality is not available right now.')} style={{ padding: 8 }}>
           <Text style={{ fontSize: 18, color: colors.text }}>📞</Text>
@@ -281,7 +214,7 @@ const ChatScreen = ({ route }) => {
         <View style={[styles.inputWrapper, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
           <TextInput
             style={[styles.input, { color: colors.text }]}
-            placeholder="Type a message..."
+            placeholder={t("Type a message...")}
             placeholderTextColor={colors.placeholder}
             value={input}
             onChangeText={handleInputChange}

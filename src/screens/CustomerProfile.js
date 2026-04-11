@@ -14,12 +14,8 @@ import {
   StatusBar,
   ActivityIndicator
 } from 'react-native';
-import {
-  getFirestore,
-  doc,
-  getDocFromCache,
-  getDocFromServer,
-} from '@react-native-firebase/firestore';
+import { getProfile } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { useFocusEffect } from '@react-navigation/native';
 import { useAuth } from '../ContextAPI/AuthProvider';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -32,25 +28,12 @@ const icons = {
 };
 
 export default function CustomerProfile({ navigation }) {
-  const { theme, toggleTheme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, toggleTheme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const { logout } = useAuth();
 
   // Modernized Color Palette (Matches Reference UI)
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    highlightCard: isDark ? '#252525' : '#E8F4FF',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    shadow: isDark ? '#000000' : '#8898AA',
-  };
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   const [profileImage, setProfileImage] = useState(icons.profilePlaceholder);
   const [showTerms, setShowTerms] = useState(false);
@@ -66,7 +49,7 @@ export default function CustomerProfile({ navigation }) {
   );
 
   /**
-   * Firebase Modernization: Cache-First Strategy
+   * Cache-First Strategy
    * 1. Attempt to retrieve document from local cache.
    * 2. If cache misses or fails, fall back to server fetch.
    */
@@ -77,41 +60,16 @@ export default function CustomerProfile({ navigation }) {
       const session = await getUserSession();
       const uniquePhone = session?.phone;
 
-      if (!uniquePhone) {
-        console.log('No valid phone found in session');
-        return;
-      }
+      if (!uniquePhone) return;
 
-      const db = getFirestore();
-      const userDocRef = doc(db, 'UsersData', uniquePhone);
-
-      let fetchedData = null;
-
-      // 1️⃣ Try Cache First
-      try {
-        const cacheSnap = await getDocFromCache(userDocRef);
-        if (cacheSnap.exists()) {
-          fetchedData = cacheSnap.data();
-          console.log('Loaded user from cache', fetchedData);
-        }
-      } catch (cacheError) {
-        // Cache miss is normal on first load
-        console.log('Cache miss, will fetch from server');
-      }
-
-      // 2️⃣ Fallback to Server
-      if (!fetchedData) {
-        const serverSnap = await getDocFromServer(userDocRef);
-        if (serverSnap.exists()) {
-          fetchedData = serverSnap.data();
-          console.log('Loaded user from server');
-        } else {
-          console.log('User document does not exist');
-        }
-      }
-
-      if (fetchedData) {
-        setUserData(fetchedData);
+      const userData = await getProfile(uniquePhone);
+      if (userData) {
+        setUserData({
+          ...userData,
+          Name: userData.name,
+          Phone: userData.phone,
+          Image: userData.image_url
+        });
       }
     } catch (error) {
       console.error('Error fetching user data:', error);
@@ -127,7 +85,7 @@ export default function CustomerProfile({ navigation }) {
     try {
       await logout();
     } catch (error) {
-      Alert.alert('Logout Failed', error.message);
+      Alert.alert(t('Logout Failed'), error.message);
     }
   };
 
@@ -192,18 +150,18 @@ export default function CustomerProfile({ navigation }) {
                 style={styles.viewProfileBtn}
                 onPress={() => navigation.navigate('EditProfile', { userData: userData })}
               >
-                <Text style={[styles.viewProfileText, { color: colors.primary }]}>Edit Profile</Text>
+                <Text style={[styles.viewProfileText, { color: colors.primary }]}>{t('Edit Profile')}</Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
 
         {/* Preferences Section */}
-        <Text style={[styles.sectionHeader, { color: colors.subText }]}>PREFERENCES</Text>
+        <Text style={[styles.sectionHeader, { color: colors.subText }]}>{t('PREFERENCES')}</Text>
         <View style={[styles.sectionContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <SettingItem
             icon={isDark ? '🌙' : '☀︎'}
-            title={isDark ? 'Dark Mode' : 'Light Mode'}
+            title={isDark ? t('Dark Mode') : t('Light Mode')}
             onPress={toggleTheme}
             rightElement={
               <Switch
@@ -218,15 +176,15 @@ export default function CustomerProfile({ navigation }) {
         </View>
 
         {/* Support Section */}
-        <Text style={[styles.sectionHeader, { color: colors.subText }]}>SUPPORT</Text>
+        <Text style={[styles.sectionHeader, { color: colors.subText }]}>{t('SUPPORT')}</Text>
         <View style={[styles.sectionContainer, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
-          <SettingItem icon="📖" title="Terms & Conditions" onPress={() => setShowTerms(true)} />
+          <SettingItem icon="📖" title={t("Terms & Conditions")} onPress={() => setShowTerms(true)} />
           <View style={[styles.separator, { backgroundColor: colors.divider }]} />
-          <SettingItem icon="❓" title="FAQs" onPress={() => setShowFAQs(true)} />
+          <SettingItem icon="❓" title={t("FAQs")} onPress={() => setShowFAQs(true)} />
         </View>
 
         {/* Actions Section */}
-        <Text style={[styles.sectionHeader, { color: colors.subText }]}>ACTIONS</Text>
+        <Text style={[styles.sectionHeader, { color: colors.subText }]}>{t('ACTIONS')}</Text>
         <TouchableOpacity
           style={[
             styles.logoutButton,
@@ -244,7 +202,7 @@ export default function CustomerProfile({ navigation }) {
             <View style={styles.iconContainer}>
               <Text style={{ fontSize: 20, color: colors.danger }}>➜]</Text>
             </View>
-            <Text style={[styles.logoutText, { color: colors.danger }]}>Log Out</Text>
+            <Text style={[styles.logoutText, { color: colors.danger }]}>{t('Log Out')}</Text>
           </View>
           <Text style={[styles.chevron, { color: colors.subText }]}>›</Text>
         </TouchableOpacity>
@@ -267,9 +225,9 @@ export default function CustomerProfile({ navigation }) {
               <Text style={{ fontSize: 32 }}>⚠️</Text>
             </View>
 
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Log Out</Text>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('Log Out')}</Text>
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
-              Are you sure you want to log out?
+              {t('Are you sure you want to log out?')}
             </Text>
 
             <View style={styles.modalActionRow}>
@@ -277,7 +235,7 @@ export default function CustomerProfile({ navigation }) {
                 style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
                 onPress={() => setShowLogoutModal(false)}
               >
-                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>{t('Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
@@ -286,7 +244,7 @@ export default function CustomerProfile({ navigation }) {
                   await handleLogout();
                 }}
               >
-                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Log Out</Text>
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('Log Out')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -295,8 +253,8 @@ export default function CustomerProfile({ navigation }) {
 
       {/* Info Modals (Terms & FAQs) - Bottom Sheet Style */}
       {[
-        { visible: showTerms, setVisible: setShowTerms, title: 'Terms & Conditions', content: 'Terms' },
-        { visible: showFAQs, setVisible: setShowFAQs, title: 'FAQs', content: 'Faq' },
+        { visible: showTerms, setVisible: setShowTerms, title: t('Terms & Conditions'), content: 'Terms' },
+        { visible: showFAQs, setVisible: setShowFAQs, title: t('FAQs'), content: 'Faq' },
       ].map((m, i) => (
         <Modal
           key={i}

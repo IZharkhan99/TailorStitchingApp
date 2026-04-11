@@ -17,23 +17,10 @@ import {
   RefreshControl,
   Dimensions
 } from 'react-native';
+import { getDashboardData, rateOrder } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  doc,
-  getDoc,
-  getDocFromCache,
-  getDocFromServer,
-  updateDoc,
-  getDocsFromCache,
-  getDocsFromServer,
-  query,
-  where,
-  getDocs
-} from '@react-native-firebase/firestore';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 
 // Enable LayoutAnimation for Android
@@ -42,29 +29,12 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 const { width, height } = Dimensions.get('window');
 
 export default function CustomerDashboard() {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const navigation = useNavigation();
 
   // --- THEME & STYLING (Polished & Matched to Reference) ---
-  const colors = useMemo(() => ({
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    highlightCard: isDark ? '#252525' : '#E8F4FF',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    warning: '#FF9500',
-    shadow: isDark ? '#000000' : '#8898AA',
-    progressBarTrack: isDark ? '#333333' : '#EBF0F5',
-    backdrop: 'rgba(0,0,0,0.5)',
-  }), [isDark]);
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   // --- STATE MANAGEMENT ---
   const [loading, setLoading] = useState(true);
@@ -143,147 +113,87 @@ export default function CustomerDashboard() {
 
   const fetchCustomerData = async (forceRefresh = false) => {
     try {
-      const app = getApp();
-      const db = getFirestore(app);
       const session = await getUserSession();
       const phone = session?.phone;
       if (!phone) return;
+
+      const { data } = await getDashboardData(phone);
+      const allOrders = data || [];
 
       const now = new Date();
       const currentMonth = now.getMonth();
       const currentYear = now.getFullYear();
 
-      const usersRef = collection(db, 'UsersData');
-      const tailorsQuery = query(usersRef, where('Role', '==', 'Tailor'));
-
-      let tailorsDocsSnapshot;
-      if (forceRefresh) {
-        tailorsDocsSnapshot = await getDocsFromServer(tailorsQuery);
-      } else {
-        try {
-          tailorsDocsSnapshot = await getDocsFromCache(tailorsQuery);
-        } catch (e) {
-          tailorsDocsSnapshot = await getDocsFromServer(tailorsQuery);
-        }
-        if (!tailorsDocsSnapshot || tailorsDocsSnapshot.empty) {
-          tailorsDocsSnapshot = await getDocsFromServer(tailorsQuery);
-        }
-      }
-
-      const tailorsDocs = tailorsDocsSnapshot.docs;
-
-      const customerOrders = [];
+      const tailorGroups = {};
       const unpaidList = [];
       let totalUnpaid = 0;
       let totalThisMonth = 0;
 
-      for (const tailorDoc of tailorsDocs) {
-        const tailorPhone = tailorDoc.id;
-        const tData = tailorDoc.data();
-
-        const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', phone);
-
-        let orderSnap;
-        if (forceRefresh) {
-          orderSnap = await getDocFromServer(orderRef);
-        } else {
-          try {
-            orderSnap = await getDocFromCache(orderRef);
-          } catch (e) {
-            orderSnap = await getDocFromServer(orderRef);
-          }
-          if (!orderSnap.exists) {
-            orderSnap = await getDocFromServer(orderRef);
-          }
-        }
-
-        if (!orderSnap.exists) continue;
-
-        const orderDocData = orderSnap.data();
-        const allOrders = orderDocData.orders || [];
-        const filteredOrders = [];
-        let tailorUnpaid = 0;
-        let latestUnratedFinished = null;
-
-        for (const order of allOrders) {
-          const unpaid = Number(order?.AmountStatus?.Unpaid || 0);
-          if (unpaid > 0) { // Only add to tailorUnpaid if there's an actual unpaid amount
-            tailorUnpaid += unpaid;
-          }
-
-          const status = (order?.Status || '').toLowerCase();
-          const orderDate = parseDate(order?.orderAt);
-          const completeDate = parseDate(order?.completeAt);
-
-          // --- UPDATED FILTERING ---
-          // Keep orders if:
-          // 1. They are not finished (pending, inprocess, complete)
-          // 2. They are finished but have unpaid balance
-          // For finished + unrated + no unpaid: only keep the LATEST one
-
-          if (['pending', 'inprocess', 'complete'].includes(status)) {
-            filteredOrders.push(order);
-          } else if (status === 'finished') {
-            if (unpaid > 0) {
-              // Always show finished orders with unpaid dues
-              filteredOrders.push(order);
-            } else if (!order?.isRated) {
-              // Track latest unrated finished order (no unpaid)
-              // Compare by completeAt or orderAt to find the most recent
-              if (!latestUnratedFinished) {
-                latestUnratedFinished = order;
-              } else {
-                const currentDate = parseDate(order?.completeAt || order?.orderAt);
-                const latestDate = parseDate(latestUnratedFinished.completeAt || latestUnratedFinished.orderAt);
-                if (currentDate && latestDate && currentDate > latestDate) {
-                  latestUnratedFinished = order;
-                }
-              }
-            }
-          }
-
-          if (orderDate && orderDate.getMonth() === currentMonth && orderDate.getFullYear() === currentYear) {
-            totalThisMonth++;
-          }
-        }
-
-        // Add only the most recent unrated finished order (if any)
-        if (latestUnratedFinished) {
-          filteredOrders.push(latestUnratedFinished);
-        }
-
-        if (filteredOrders.length > 0) {
-          customerOrders.push({
+      allOrders.forEach(order => {
+        const tailorPhone = order.tailor_phone;
+        const unpaid = order.AmountStatus?.Unpaid || 0;
+        
+        if (!tailorGroups[tailorPhone]) {
+          tailorGroups[tailorPhone] = {
             tailorPhone,
-            tailorShopName: tData.Name || tData.name || 'Tailor Shop',
-            tailorImage: tData.Image || tData.image,
-            tailorShopAddress: tData.Address || tData.address,
-            orders: filteredOrders,
-          });
+            tailorShopName: order.tailor_name || 'Tailor Shop',
+            tailorImage: order.tailor_image,
+            tailorShopAddress: order.tailor_address,
+            orders: [],
+            tailorUnpaid: 0
+          };
         }
 
-        if (tailorUnpaid > 0) {
+        const status = order.Status?.toLowerCase();
+        const orderDate = parseDate(order.orderAt);
+
+        // Logic for grouping/filtering orders to display
+        if (['pending', 'inprocess', 'complete'].includes(status)) {
+          tailorGroups[tailorPhone].orders.push(order);
+        } else if (status === 'finished') {
+          if (unpaid > 0) {
+            tailorGroups[tailorPhone].orders.push(order);
+          } else if (!order.is_rated) {
+            // Keep at most one unrated finished order per tailor for display
+            const hasUnrated = tailorGroups[tailorPhone].orders.some(o => o.Status?.toLowerCase() === 'finished' && !o.is_rated);
+            if (!hasUnrated) tailorGroups[tailorPhone].orders.push(order);
+          }
+        }
+
+        if (unpaid > 0) {
+          tailorGroups[tailorPhone].tailorUnpaid += unpaid;
+          totalUnpaid += unpaid;
+        }
+
+        if (orderDate && orderDate.getMonth() === currentMonth && orderDate.getFullYear() === currentYear) {
+          totalThisMonth++;
+        }
+      });
+
+      // Prepare unpaid summary list
+      Object.values(tailorGroups).forEach(group => {
+        if (group.tailorUnpaid > 0) {
           unpaidList.push({
-            tailorName: tData.Name || tData.name || 'Tailor Shop',
-            amount: tailorUnpaid,
-            phone: tailorPhone
+            tailorName: group.tailorShopName,
+            amount: group.tailorUnpaid,
+            phone: group.tailorPhone
           });
         }
-        totalUnpaid += tailorUnpaid; // Accumulate total unpaid across all tailors
-      }
-      console.log("--------------->>>>", JSON.stringify(customerOrders));
+      });
+
+      const customerOrders = Object.values(tailorGroups).filter(g => g.orders.length > 0);
+      
       setPendingOrders(customerOrders);
       setUnpaidDetails(unpaidList);
       setRemainingBalance(totalUnpaid);
       setOrdersThisMonthCount(totalThisMonth);
-      // Determine if any order in common list needs rating
-      const hasUnrated = customerOrders.some(c => c.orders.some(o => o.Status?.toLowerCase() === 'finished' && !o.isRated));
+
+      const hasUnrated = customerOrders.some(c => c.orders.some(o => o.Status?.toLowerCase() === 'finished' && !o.is_rated));
       setShowRateBtn(hasUnrated);
 
       if (totalUnpaid > 0 && forceRefresh) {
         setPaymentModalVisible(true);
       }
-
     } catch (err) {
       console.error('Fetch error:', err);
     }
@@ -319,7 +229,7 @@ export default function CustomerDashboard() {
 
     return (
       <View style={[styles.pill, { backgroundColor: color + '15' }]}>
-        <Text style={[styles.pillText, { color: color }]}>{label}</Text>
+        <Text style={[styles.pillText, { color: color }]}>{t(label)}</Text>
       </View>
     );
   };
@@ -328,59 +238,16 @@ export default function CustomerDashboard() {
     if (!selectedRatingOrder || selectedRating === 0) return;
     setRatingLoading(true);
     try {
-      const app = getApp();
-      const db = getFirestore(app);
-      const session = await getUserSession();
-      const phone = session?.phone;
-      const tailorPhone = selectedRatingOrder.tailorPhone;
-      const tailorRef = doc(db, 'UsersData', tailorPhone);
-      const tailorSnap = await getDoc(tailorRef);
-
-      if (!tailorSnap.exists()) return;
-
-      const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', phone);
-      const orderSnap = await getDoc(orderRef);
-
-      if (!orderSnap.exists()) return;
-
-      // 1. Update the order in PlaceOrders
-      const orderDocData = orderSnap.data();
-      const updatedOrdersArray = (orderDocData.orders || []).map(o => {
-        if (o.id === selectedRatingOrder.id) {
-          return { ...o, isRated: true, rating: selectedRating };
-        }
-        return o;
-      });
-
-      await updateDoc(orderRef, { orders: updatedOrdersArray });
-
-      // 2. Update the Tailor's average rating AND totalStars/ratingCount
-      const currentMonth = new Date().toISOString().slice(0, 7);
-      const data = tailorSnap.data();
-      const currentRatings = data.Ratings || [];
-
-      const newRating = { CustomerId: phone, Rate: selectedRating, Month: currentMonth, OrderId: selectedRatingOrder.id };
-      const updatedRatings = [...currentRatings, newRating];
-
-      const totalStars = (data.totalStars || 0) + selectedRating;
-      const ratingCount = (data.ratingCount || 0) + 1;
-      const avgRate = totalStars / ratingCount;
-
-      await updateDoc(tailorRef, {
-        Ratings: updatedRatings,
-        totalStars: totalStars,
-        ratingCount: ratingCount,
-        avgRate: Math.min(5, Math.round(avgRate * 10) / 10),
-      });
-
-      Alert.alert('Success', 'Order rated successfully!');
+      await rateOrder(selectedRatingOrder.id, selectedRating, selectedRatingOrder.tailorPhone);
+      
+      Alert.alert(t('Success'), t('Order rated successfully!'));
       setRatingModalVisible(false);
       setSelectedRating(0);
       setSelectedRatingOrder(null);
       initializeDashboard(true);
     } catch (e) {
       console.error(e);
-      Alert.alert('Error', 'Failed to submit rating');
+      Alert.alert(t('Error'), t('Failed to submit rating'));
     } finally {
       setRatingLoading(false);
     }
@@ -406,32 +273,32 @@ export default function CustomerDashboard() {
         <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <View style={styles.cardHeaderRow}>
             <View>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>My Dashboard</Text>
-              <Text style={[styles.cardSubtitle, { color: colors.subText }]}>Overview & Status</Text>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>{t('My Dashboard')}</Text>
+              <Text style={[styles.cardSubtitle, { color: colors.subText }]}>{t('Overview & Status')}</Text>
             </View>
             <View style={[styles.badge, { backgroundColor: colors.highlightCard }]}>
               <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
-                {ordersThisMonthCount} New
+                {ordersThisMonthCount} {t('New')}
               </Text>
             </View>
           </View>
 
           <View style={styles.cardBody}>
-            {renderStatRow("Active Orders", pendingOrders.reduce((acc, c) => acc + c.orders.length, 0), colors.primary)}
+            {renderStatRow(t("Active Orders"), pendingOrders.reduce((acc, c) => acc + c.orders.length, 0), colors.primary)}
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
             <TouchableOpacity
               style={styles.statRow}
               onPress={() => remainingBalance > 0 && setPaymentModalVisible(true)}
               activeOpacity={remainingBalance > 0 ? 0.7 : 1}
             >
-              <Text style={[styles.statLabel, { color: colors.subText }]}>Total Unpaid Dues</Text>
+              <Text style={[styles.statLabel, { color: colors.subText }]}>{t('Total Unpaid Dues')}</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <Text style={[styles.statValue, { color: remainingBalance > 0 ? colors.danger : colors.success }]}>
                   Rs. {remainingBalance}
                 </Text>
                 {remainingBalance > 0 && (
                   <View style={[styles.smallIconBtn, { backgroundColor: colors.danger + '15' }]}>
-                    <Text style={{ fontSize: 10, color: colors.danger, fontWeight: '700' }}>PAY</Text>
+                    <Text style={{ fontSize: 10, color: colors.danger, fontWeight: '700' }}>{t('PAY')}</Text>
                   </View>
                 )}
               </View>
@@ -440,20 +307,20 @@ export default function CustomerDashboard() {
         </View>
 
         {/* 2. ORDER LIST */}
-        <Text style={[styles.sectionHeader, { color: colors.subText }]}>CURRENT ORDERS</Text>
+        <Text style={[styles.sectionHeader, { color: colors.subText }]}>{t('CURRENT ORDERS')}</Text>
 
         {loading && <ActivityIndicator size="small" color={colors.primary} style={{ marginTop: 20 }} />}
 
         {!loading && pendingOrders.length === 0 ? (
           <View style={[styles.emptyState, { backgroundColor: colors.card, padding: 30 }]}>
             <Text style={{ fontSize: 60, marginBottom: 20 }}>👔</Text>
-            <Text style={[styles.emptyTitle, { color: colors.text }]}>No Orders Yet</Text>
-            <Text style={[styles.emptySub, { color: colors.subText }]}>Ready to get something stitched? Discover professional tailors around you.</Text>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>{t('No Orders Yet')}</Text>
+            <Text style={[styles.emptySub, { color: colors.subText }]}>{t('Ready to get something stitched? Discover professional tailors around you.')}</Text>
             <TouchableOpacity
               style={[styles.discoverBtn, { backgroundColor: colors.primary }]}
               onPress={() => navigation.navigate('Tailor')}
             >
-              <Text style={styles.discoverBtnText}>Explore Tailors</Text>
+              <Text style={styles.discoverBtnText}>{t('Explore Tailors')}</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -486,7 +353,7 @@ export default function CustomerDashboard() {
                       <View style={[styles.progressBarFill, { width: `${avgProgress}%`, backgroundColor: colors.primary }]} />
                     </View>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
-                      <Text style={{ color: colors.subText, fontSize: 11, fontWeight: '600' }}>Progress</Text>
+                      <Text style={{ color: colors.subText, fontSize: 11, fontWeight: '600' }}>{t('Progress')}</Text>
                       <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>{avgProgress}%</Text>
                     </View>
                   </View>
@@ -500,12 +367,12 @@ export default function CustomerDashboard() {
                         <View style={styles.orderRow}>
                           <Text style={[styles.orderType, { color: colors.text }]}>
                             {order.orderType}
-                            {order.orderType === 'Urgent' && <Text style={{ color: colors.danger }}> • URGENT</Text>}
+                            {order.orderType === 'Urgent' && <Text style={{ color: colors.danger }}> • {t('URGENT')}</Text>}
                           </Text>
                           {renderStatusPill(order)}
                         </View>
                         <Text style={{ color: colors.subText, fontSize: 13, marginTop: 6 }}>
-                          {order.color ? `Color: ${order.color} • ` : ''}{order.clothType}
+                          {order.color ? `${t('Color')}: ${order.color} • ` : ''}{order.clothType}
                         </Text>
                         {order.additionalInstructions ? (
                           <Text style={{ color: colors.subText, fontStyle: 'italic', fontSize: 12, marginTop: 4 }}>"{order.additionalInstructions}"</Text>
@@ -522,8 +389,8 @@ export default function CustomerDashboard() {
                             }}
                             activeOpacity={order.isRated ? 1 : 0.7}
                           >
-                            <Text style={[styles.miniRateBtnText, { color: order.isRated ? colors.success : '#FFF' }]}>
-                              {order.isRated ? `Rated ★ ${order.rating}` : '★ Rate Now'}
+                            <Text style={[styles.miniRateBtnText, { color: order.is_rated ? colors.success : '#FFF' }]}>
+                              {order.is_rated ? `${t('Rated')} ★ ${order.rating}` : `★ ${t('Rate Now')}`}
                             </Text>
                           </TouchableOpacity>
                         )}
@@ -547,14 +414,14 @@ export default function CustomerDashboard() {
             <View style={styles.dragIndicator} />
 
             <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Outstanding Dues</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>{t('Outstanding Dues')}</Text>
               <TouchableOpacity onPress={() => setPaymentModalVisible(false)} style={styles.closeButton}>
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
 
             <Text style={{ color: colors.subText, marginBottom: 20, fontSize: 14, lineHeight: 20 }}>
-              You have unpaid balances with the following tailors. Please settle them to ensure timely delivery.
+              {t('You have unpaid balances with the following tailors. Please settle them to ensure timely delivery.')}
             </Text>
 
             <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
@@ -570,7 +437,7 @@ export default function CustomerDashboard() {
             </ScrollView>
 
             <View style={[styles.totalRow, { backgroundColor: colors.highlightCard }]}>
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 16 }}>TOTAL DUE</Text>
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 16 }}>{t('TOTAL DUE')}</Text>
               <Text style={{ color: colors.danger, fontWeight: '800', fontSize: 20 }}>Rs. {remainingBalance}</Text>
             </View>
 
@@ -579,7 +446,7 @@ export default function CustomerDashboard() {
               onPress={() => setPaymentModalVisible(false)}
               activeOpacity={0.8}
             >
-              <Text style={styles.primaryButtonText}>I Understand</Text>
+              <Text style={styles.primaryButtonText}>{t('I Understand')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -593,9 +460,9 @@ export default function CustomerDashboard() {
               <Text style={{ fontSize: 32 }}>⭐</Text>
             </View>
 
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Rate Order</Text>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('Rate Order')}</Text>
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
-              How was your experience with {selectedRatingOrder?.tailorShopName} for your {selectedRatingOrder?.clothType} order?
+              {t('How was your experience with')} {selectedRatingOrder?.tailorShopName} {t('for your')} {selectedRatingOrder?.clothType} {t('order?')}
             </Text>
 
             <View style={styles.starContainer}>
@@ -611,7 +478,7 @@ export default function CustomerDashboard() {
                 style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
                 onPress={() => setRatingModalVisible(false)}
               >
-                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>{t('Cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalButton, { backgroundColor: selectedRating > 0 && !ratingLoading ? colors.primary : colors.border, flex: 1, marginLeft: 8 }]}
@@ -621,7 +488,7 @@ export default function CustomerDashboard() {
                 {ratingLoading ? (
                   <ActivityIndicator size="small" color="#FFF" />
                 ) : (
-                  <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Submit</Text>
+                  <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('Submit')}</Text>
                 )}
               </TouchableOpacity>
             </View>

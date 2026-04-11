@@ -1,64 +1,31 @@
-import ONE_SIGNAL_CONFIG from '../../OneSignalBackend/oneSignalConfig';
+import { supabase } from '../Supabase/supabaseClient';
+import { v4 as uuidv4 } from 'uuid';
 
-const SendPushNotification = async (phone, title, message, extraData = null) => {
-  console.log("send notificatonssssss", phone, title, message, extraData);
-
-  if (!ONE_SIGNAL_CONFIG || !ONE_SIGNAL_CONFIG.restApiKey) {
-    console.error("❌ OneSignal Config Missing:", ONE_SIGNAL_CONFIG);
-    return { success: false, error: 'Configuration missing' };
-  }
-
-  const appId = ONE_SIGNAL_CONFIG.appId.trim();
-  const restApiKey = ONE_SIGNAL_CONFIG.restApiKey.trim();
-
-  if (!phone) {
-    console.warn('❌ No phone number provided for push notification.');
-    return { success: false, error: 'Phone number missing' };
-  }
-
+/**
+ * Sends an in-app notification to a user by inserting a record into the Supabase 'notifications' table.
+ * 
+ * @param {string} receiverPhone - The unique phone number of the receiver.
+ * @param {string} title - The notification title.
+ * @param {string} body - The notification body.
+ * @param {object} additionalData - Extra data payload.
+ */
+const SendPushNotification = async (receiverPhone, title, body, additionalData = {}) => {
   try {
-    const payload = {
-      app_id: appId,
-      include_aliases: { external_id: [phone] },
-      target_channel: 'push',
-      headings: { en: title },
-      contents: { en: message },
-      android_sound: "default",
-      ios_sound: "default",
-      android_visibility: 1,
-      priority: 10,
-    };
-
-    if (extraData) {
-      payload.data = extraData;
-    }
-
-    const headers = new Headers();
-    headers.append('Content-Type', 'application/json');
-    headers.append('Authorization', `Key ${restApiKey}`);
-
-    console.log(`DEBUG: Sending to App ID: ${appId}`);
-    console.log(`DEBUG: Auth Header Prefix: Key`);
-
-    const response = await fetch('https://api.onesignal.com/notifications', {
-      method: 'POST',
-      headers: headers,
-      body: JSON.stringify(payload),
+    const { error } = await supabase.from('notifications').insert({
+      id: uuidv4(),
+      user_phone: receiverPhone,
+      title: title,
+      body: body,
+      type: additionalData.type || 'general',
+      data: JSON.stringify(additionalData),
+      read: 0,
+      created_at: new Date().toISOString()
     });
 
-    const data = await response.json();
-    console.log('📤 OneSignal Push Response:', data);
-
-    if (data.errors) {
-      console.warn('⚠️ Push notification failed:', data.errors);
-      return { success: false, error: data.errors };
-    }
-
-    console.log('✅ Push notification sent successfully!');
-    return { success: true, id: data.id };
+    if (error) throw error;
+    console.log('In-app notification sent via Supabase');
   } catch (error) {
-    console.error('❌ Push notification error:', error);
-    return { success: false, error: error.message };
+    console.error('Error sending in-app notification:', error);
   }
 };
 
