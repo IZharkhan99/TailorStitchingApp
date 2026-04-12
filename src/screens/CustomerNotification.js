@@ -1,28 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, FlatList } from 'react-native';
-import firestore from '@react-native-firebase/firestore';
+import { getNotifications, markNotificationRead } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { getUserSession } from '../Components/getUserSession';
 import formatDateTime from '../Components/formateDateTime';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 
 const CustomerNotification = ({ navigation }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
-
-  // Dynamic colors based on theme
-  const colors = {
-    background: isDark ? '#121212' : '#f8fcff',
-    card: isDark ? '#1E1E1E' : '#ffffff',
-    text: isDark ? '#ffffff' : '#222222',
-    subText: isDark ? '#bbbbbb' : '#777777',
-    highlightCard: isDark ? '#1A2A3A' : '#E0F7FF',
-    modalBg: isDark ? '#1E1E1E' : '#ffffff',
-    inputBg: isDark ? '#2C2C2C' : '#ffffff',
-    placeholder: isDark ? '#888888' : 'gray',
-    border: isDark ? '#333333' : '#cccccc',
-    divider: isDark ? '#333333' : '#eee',
-    iconTint: '#1e90ff',
-  };
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
   const [notifications, setNotifications] = useState([]);
 
@@ -31,15 +17,8 @@ const CustomerNotification = ({ navigation }) => {
       const session = await getUserSession();
       if (!session?.phone) return;
 
-      const snapshot = await firestore()
-        .collection('UsersData')
-        .doc(session.phone)
-        .collection('Notifications')
-        .orderBy('createdAt', 'desc')
-        .get();
-
-      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setNotifications(data);
+      const { data } = await getNotifications(session.phone, true);
+      setNotifications(data || []);
     } catch (err) {
       console.error(err);
     }
@@ -48,27 +27,15 @@ const CustomerNotification = ({ navigation }) => {
   useEffect(() => { fetchNotifications(); }, []);
 
   const handleNotificationPress = async (item) => {
-    if (item.type === 'message') {
-      const session = await getUserSession();
-      if (!session?.phone) return;
-
-      await firestore()
-        .collection('UsersData')
-        .doc(session.phone)
-        .collection('Notifications')
-        .doc(item.id)
-        .update({ read: true });
+    if (item.type === 'message' || item.type === 'order_update') {
+      await markNotificationRead(item.id);
 
       setNotifications(prev =>
-        prev.map(n => n.id === item.id ? { ...n, read: true } : n)
+        prev.map(n => n.id === item.id ? { ...n, read: 1 } : n)
       );
 
-      // navigation.navigate('ChatMenu', {
-      //   receiverPhone: item.senderPhone,
-      //   receiverName: item.senderName,
-      // });
+      // If it's a message, potentially navigate to chat
     }
-    // Orders: display only, no click action
   };
 
   const renderItem = ({ item }) => {
@@ -84,10 +51,12 @@ const CustomerNotification = ({ navigation }) => {
       >
         <View style={styles.textContainer}>
           <Text style={[styles.title, { color: colors.text }]}>
-            {item.type === 'message' ? `💬 Message from ${item.senderName || 'Tailor'}` : '🧵 Order Update'}
+            {item.type === 'message' 
+              ? `${t('💬 Message from')} ${item.senderName || t('Tailor')}` 
+              : item.title || t('🧵 Order Update')}
           </Text>
           <Text style={[styles.description, { color: colors.subText }]}>{item.body}</Text>
-          <Text style={[styles.time, { color: colors.subText }]}>{formatDateTime(item.createdAt)}</Text>
+          <Text style={[styles.time, { color: colors.subText }]}>{formatDateTime(item.created_at || item.createdAt)}</Text>
         </View>
       </TouchableOpacity>
     );
@@ -96,7 +65,7 @@ const CustomerNotification = ({ navigation }) => {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {notifications.length === 0 ? (
-        <Text style={[styles.emptyText, { color: colors.subText }]}>No notifications yet 📭</Text>
+        <Text style={[styles.emptyText, { color: colors.subText }]}>{t('No notifications yet')} 📭</Text>
       ) : (
         <FlatList
           data={notifications}
@@ -115,12 +84,14 @@ const styles = StyleSheet.create({
   container: { flex: 1, padding: 12 },
   emptyText: { textAlign: 'center', marginTop: 40, fontSize: 15 },
   notificationCard: {
-    padding: 10,
+    padding: 16,
     borderRadius: 12,
     marginVertical: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.05)',
   },
   textContainer: { flex: 1 },
-  title: { fontWeight: 'bold', fontSize: 14 },
-  description: { fontSize: 13, marginTop: 2 },
-  time: { fontSize: 11, marginTop: 2 },
+  title: { fontWeight: 'bold', fontSize: 15 },
+  description: { fontSize: 13, marginTop: 4, lineHeight: 18 },
+  time: { fontSize: 11, marginTop: 8, opacity: 0.7 },
 });

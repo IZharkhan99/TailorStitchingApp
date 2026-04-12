@@ -14,8 +14,7 @@ import Profile from '../screens/Profile';
 import PendingOrder from '../screens/PendingOrder';
 import CompleteOrder from '../screens/CompleteOrder';
 import AddOrder from '../screens/AddOrder';
-import { db } from '../Firebase/FirebaseConfig';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { supabase } from '../Supabase/supabaseClient';
 import { getUserSession } from '../Components/getUserSession';
 import AppIcons from '../Components/AppIcons';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -49,58 +48,67 @@ const TabNavigator = ({ navigation }) => {
   const notiScaleAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    let unsubChats = null;
-    let unsubNotifications = null;
-    const unsubMessages = [];
+    let chatChannel = null;
+    let notifChannel = null;
 
     const init = async () => {
       const session = await getUserSession();
       const currentUserPhone = session?.phone;
       if (!currentUserPhone) return;
 
-      // Chat Listener
-      const chatsRef = collection(db, 'Chats');
+      // Fetch initial unread chat count
+      const fetchUnread = async () => {
+        const { count } = await supabase
+          .from('messages')
+          .select('*', { count: 'exact', head: true })
+          .eq('receiver', currentUserPhone)
+          .eq('seen', false);
+        setUnreadCount(count || 0);
+      };
 
-      unsubChats = onSnapshot(chatsRef, snapshot => {
-        unsubMessages.forEach(unsub => unsub && unsub());
-        unsubMessages.length = 0;
+      // Fetch initial unread notification count
+      const fetchNotifications = async () => {
+        const { count } = await supabase
+          .from('notifications')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_phone', currentUserPhone)
+          .eq('read', false);
+        setNotificationCount(count || 0);
+      };
 
-        snapshot.docs.forEach(chatDoc => {
-          const messagesRef = collection(db, 'Chats', chatDoc.id, 'messages');
+      await fetchUnread();
+      await fetchNotifications();
 
-          const unsubMsg = onSnapshot(messagesRef, msgSnap => {
-            let chatUnread = 0;
-            msgSnap.docs.forEach(msgDoc => {
-              const msg = msgDoc.data();
-              if (
-                msg.sender !== currentUserPhone &&
-                (!msg.readBy || !msg.readBy.includes(currentUserPhone))
-              ) {
-                chatUnread += 1;
-              }
-            });
+      // Subscribe to real-time message changes
+      chatChannel = supabase
+        .channel('tailor-chat-badges')
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'messages',
+        }, () => {
+          fetchUnread();
+        })
+        .subscribe();
 
-            setUnreadCount(chatUnread > 0 ? chatUnread : 0);
-          });
-
-          unsubMessages.push(unsubMsg);
-        });
-      });
-
-      // Notification Listener
-      const notificationsRef = collection(db, 'UsersData', currentUserPhone, 'Notifications');
-      unsubNotifications = onSnapshot(notificationsRef, snapshot => {
-        const count = snapshot.docs.filter(doc => !doc.data().read).length;
-        setNotificationCount(count);
-      });
+      // Subscribe to real-time notification changes
+      notifChannel = supabase
+        .channel('tailor-notif-badges')
+        .on('postgres_changes', {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+        }, () => {
+          fetchNotifications();
+        })
+        .subscribe();
     };
 
     init();
 
     return () => {
-      if (unsubChats) unsubChats();
-      if (unsubNotifications) unsubNotifications();
-      unsubMessages.forEach(unsub => unsub && unsub());
+      if (chatChannel) supabase.removeChannel(chatChannel);
+      if (notifChannel) supabase.removeChannel(notifChannel);
     };
   }, []);
 

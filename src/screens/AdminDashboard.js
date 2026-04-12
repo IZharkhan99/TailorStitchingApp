@@ -20,20 +20,9 @@ import {
   Platform
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  updateDoc,
-  getDocs,
-  getDoc,
-  doc,
-  query,
-  getDocsFromCache,
-  getDocsFromServer,
-  enableNetwork,
-  disableNetwork
-} from '@react-native-firebase/firestore';
+import { getProfile, getExpenses, getOrders, updateOrder } from '../Services/dataService';
+import { fullSync } from '../Services/syncService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -41,28 +30,9 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 const { width } = Dimensions.get('window');
 
 export default function AdminDashboard() {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const navigation = useNavigation();
-
-  // --- THEME & STYLING (Derived from Reference) ---
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    highlightCard: isDark ? '#252525' : '#E8F4FF',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF', // Professional Blue
-    danger: '#FF3B30',
-    success: '#34C759',
-    warning: '#FF9500',
-    shadow: isDark ? '#000000' : '#8898AA',
-  };
 
   // --- STATE MANAGEMENT ---
   const [loading, setLoading] = useState(false);
@@ -130,7 +100,7 @@ export default function AdminDashboard() {
 
   // --- UTILS: DATE PARSING ---
   const formatDate = (date) => {
-    if (!date) return 'N/A';
+    if (!date) return t('noData');
     const d = new Date(date);
     return `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getFullYear()}`;
   };
@@ -142,7 +112,7 @@ export default function AdminDashboard() {
     return new Date(year, month - 1, day);
   };
 
-  const parseFirestoreDate = (dateStr) => {
+  const parseDateString = (dateStr) => {
     if (!dateStr || typeof dateStr !== 'string') return null;
     const parts = dateStr.trim().split(' ');
     if (parts.length < 2) return null;
@@ -154,7 +124,7 @@ export default function AdminDashboard() {
     if (!dateValue) return null;
     if (dateValue instanceof Date) return dateValue;
     if (dateValue?.toDate) return dateValue.toDate();
-    if (typeof dateValue === 'string') return parseFirestoreDate(dateValue);
+    if (typeof dateValue === 'string') return parseDateString(dateValue);
     return null;
   };
 
@@ -189,61 +159,31 @@ export default function AdminDashboard() {
     }
   };
 
-  // --- DATA FETCHING (MODERNIZED FIREBASE) ---
-
-  // Generic Helper for Cache-First Strategy
-  const fetchWithCacheStrategy = async (queryRef, forceServer = false) => {
-    try {
-      if (forceServer) throw new Error("Force Refresh");
-      const snapshot = await getDocsFromCache(queryRef);
-      if (snapshot.empty) throw new Error("Cache empty");
-      return snapshot;
-    } catch (e) {
-      return await getDocsFromServer(queryRef);
-    }
-  };
-  const parseCreatedAt = (createdAtStr) => {
-    // Example: "20/01/2025 4:23 PM"
-    const [datePart, timePart, ampm] = createdAtStr.split(" "); // ["20/01/2025", "4:23", "PM"]
-    const [day, month, year] = datePart.split("/").map(Number); // 20, 01, 2025
-    let [hour, minute] = timePart.split(":").map(Number);
-
-    if (ampm.toUpperCase() === "PM" && hour < 12) hour += 12;
-    if (ampm.toUpperCase() === "AM" && hour === 12) hour = 0;
-
-    return new Date(year, month - 1, day, hour, minute); // JS Date
-  };
+  // --- DATA FETCHING ---
 
   const fetchUserData = async () => {
     const session = await getUserSession();
     if (!session?.phone) return;
 
     try {
-      const db = getFirestore();
-      const userDocRef = doc(db, 'UsersData', session.phone);
-      // User data changes rarely, try cache
-      const snap = await getDoc(userDocRef).catch(() => null);
+      const user = await getProfile(session.phone);
 
-      if (snap?.exists()) {
-        const user = snap.data();
+      if (user) {
         setCurrentUserData(user);
-        if (user.Role === 'Tailor') {
+        if (user.role === 'Tailor') {
           const missing = [];
 
-          const permissionDate = parseCreatedAt(user.ExpiredOn);
-          const now = new Date();
-          if (now > permissionDate) {
+          if (user.subscription_status === 'expired') {
             console.log("🚨 Permission expired! Show alert");
             setPermissionModalVisible(true);
           } else {
             console.log("✅ Permission is still valid");
           }
 
-
-          if (!user.garmentsFeature) missing.push("Garment Features");
-          if (!user.measurementFeature) missing.push("Measurement Templates");
-          if (!user.costList) missing.push("Cost List");
-          if (!user.profilePicture) missing.push("Profile Picture");
+          if (!user.garments_feature) missing.push("Garment Features");
+          if (!user.measurement_feature) missing.push("Measurement Templates");
+          if (!user.cost_list_setup) missing.push("Cost List");
+          if (!user.profile_picture) missing.push("Profile Picture");
 
           if (missing.length > 0) {
             setMissingFeatures(missing);
@@ -261,12 +201,8 @@ export default function AdminDashboard() {
     if (!session?.phone) return [];
 
     try {
-      const db = getFirestore();
-      const q = query(collection(db, 'UsersData', session.phone, 'ShopExpenses'));
-      const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
-
-      const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      const filtered = data.filter(e => isDateInPeriod(e.date, periodOption, customFrom, customTo));
+      const { data } = await getExpenses(session.phone, {}, forceRefresh);
+      const filtered = data.filter(e => isDateInPeriod(e.expense_date || e.created_at, periodOption, customFrom, customTo));
       setExpensesData(filtered);
       return filtered;
     } catch (e) {
@@ -280,9 +216,7 @@ export default function AdminDashboard() {
     if (!session?.phone) return {};
 
     try {
-      const db = getFirestore();
-      const q = query(collection(db, 'UsersData', session.phone, 'PlaceOrders'));
-      const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
+      const { data: rawOrders } = await getOrders(session.phone, {}, forceRefresh);
 
       let stats = {
         total: 0, complete: 0, pending: 0, inprocess: 0, delivered: 0,
@@ -293,24 +227,19 @@ export default function AdminDashboard() {
 
       const filteredList = [];
 
-      snapshot.docs.forEach(docSnap => {
-        const data = docSnap.data();
-        // Safe access to orders array
-        const orders = Array.isArray(data.orders) ? data.orders : [];
+      rawOrders.forEach(o => {
+        // Unpaid logic
+        const unpaid = Number(o.amount) - Number(o.paid_advance || 0);
+        if (o.amount_status !== 'Paid' && unpaid > 0) {
+           stats.unpaidAmount += unpaid;
+        }
 
-        // 1. Calculate Unpaid (Global, not filtered by date usually, but depends on business logic)
-        // Assuming unpaid is cumulative, we sum all unpaid regardless of date
-        stats.unpaidAmount += orders.reduce((sum, o) => sum + Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0), 0);
+        const dateToUse = o.order_date || o.created_at;
+        if (isDateInPeriod(dateToUse, periodOption, customFrom, customTo)) {
+          const status = o.status?.toLowerCase();
+          const isUrgent = !!o.is_urgent;
+          const paid = Number(o.paid_advance || 0);
 
-        // 2. Filter for Period stats
-        const periodOrders = orders.filter(o => o.orderAt && isDateInPeriod(o.orderAt, periodOption, customFrom, customTo));
-
-        periodOrders.forEach(o => {
-          const status = o.Status?.toLowerCase();
-          const isUrgent = o.orderType?.toLowerCase() === 'urgent';
-          const paid = Number(o.AmountStatus?.Paid || 0);
-
-          // Define what we consider "Active" (not yet finished)
           const isPending = status === 'pending';
           const isInProcess = status === 'inprocess';
           const isComplete = status === 'complete';
@@ -320,34 +249,25 @@ export default function AdminDashboard() {
             stats.total++;
             stats.paidAmount += paid;
 
-            // --- FABRIC CALCULATION ---
-            const fabricCost = Number(o.fabricCost || 0);
-            const meters = parseFloat(o.fabricCalculation) || 0;
+            const fabricCost = Number(o.fabric_cost || 0);
+            const meters = parseFloat(o.fabric_calculation) || 0;
 
             if (fabricCost > 0) {
               stats.totalFabricSales += fabricCost;
               stats.metersSold += meters;
-
-              // Calculate how much of the payment covers fabric
-              // Business rule: Fabric is covered first in partial payments
               const fabricPaid = Math.min(paid, fabricCost);
               stats.fabricRevenue += fabricPaid;
             }
-            // ---------------------------
 
-            // Handle Pending Logic
             if (isPending) {
               stats.pending++;
               if (isUrgent) stats.urgentPending++;
             }
 
-            // Handle Urgent Logic: Only count toward "Total Urgent" if NOT finished/complete
-            // This addresses your requirement that finished items shouldn't show in urgent counts
-            if (isUrgent && (isPending)) {
+            if (isUrgent && isPending) {
               stats.totalUrgent++;
             }
 
-            // Standard Status Tracking
             if (isComplete) {
               stats.complete++;
               isUrgent ? stats.urgentComplete++ : stats.normalComplete++;
@@ -357,20 +277,22 @@ export default function AdminDashboard() {
               stats.delivered++;
             }
 
-            // Filter for modal list (remains the same)
+            // For the modal list
             filteredList.push({
-              id: docSnap.id,
-              customer: data.name,
-              address: data.address,
-              phone: data.phone,
+              id: o.id,
+              customer: o.customer_name,
+              address: o.customer_address,
+              phone: o.customer_phone,
               status,
               urgent: isUrgent,
-              date: o.orderAt,
-              image: o.image || o.Image || data.Image || data.image || 'https://via.placeholder.com/100',
-              amountStatus: o.AmountStatus
+              date: dateToUse,
+              image: o.customer_image || 'https://via.placeholder.com/100',
+              amountStatus: o.amount_status,
+              amount: o.amount,
+              paid_advance: o.paid_advance
             });
           }
-        });
+        }
       });
 
       setModalData(filteredList);
@@ -404,37 +326,45 @@ export default function AdminDashboard() {
   };
 
   const handleDateFilter = () => {
-    if (!fromDate || !toDate) return Alert.alert('Validation', 'Select both dates');
+    if (!fromDate || !toDate) return Alert.alert(t('validation'), t('bothRequired'));
     const f = parseSelectedDate(fromDate);
-    const t = parseSelectedDate(toDate);
-    if (f > t) return Alert.alert('Validation', 'From date cannot be after To date');
+    const t_date = parseSelectedDate(toDate);
+    if (f > t_date) return Alert.alert(t('validation'), t('logic_error_date'));
 
     setDateFilterActive(true);
     fetchAllData('custom', fromDate, toDate, false);
   };
 
   const fetchUnpaidUsers = async () => {
-    // Re-fetch strictly from server to ensure accurate debt collection
     setLoading(true);
     try {
       const session = await getUserSession();
-      const db = getFirestore();
-      const q = query(collection(db, 'UsersData', session.phone, 'PlaceOrders'));
-      const snap = await getDocsFromServer(q);
+      const { data: rawOrders } = await getOrders(session.phone, {}, true);
 
-      const users = [];
-      snap.forEach(d => {
-        const data = d.data();
-        const orders = data.orders || [];
-        const dueOrders = orders.filter(o => Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0) > 0);
-        const totalDue = dueOrders.reduce((sum, o) => sum + Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0), 0);
+      const unpaidMap = {};
 
-        if (totalDue > 0) {
-          users.push({ id: d.id, ...data, totalDue, orders: dueOrders });
+      rawOrders.forEach(o => {
+        const unpaid = Number(o.amount) - Number(o.paid_advance || 0);
+        if (o.amount_status !== 'Paid' && unpaid > 0) {
+          if (!unpaidMap[o.customer_phone]) {
+            unpaidMap[o.customer_phone] = {
+              id: o.customer_phone,
+              name: o.customer_name,
+              phone: o.customer_phone,
+              totalDue: 0,
+              orders: []
+            };
+          }
+          unpaidMap[o.customer_phone].orders.push({
+            ...o,
+            amountToPay: unpaid
+          });
+          unpaidMap[o.customer_phone].totalDue += unpaid;
         }
       });
-      setUnpaidDueUser(users);
-      setModalTitle('Unpaid Customers');
+
+      setUnpaidDueUser(Object.values(unpaidMap));
+      setModalTitle(t('unpaidCustomers'));
       setUnpaidDueUserModal(true);
     } catch (e) { Alert.alert("Error", "Could not fetch unpaid users"); }
     finally { setLoading(false); }
@@ -442,35 +372,30 @@ export default function AdminDashboard() {
 
   const handlePaymentUpdate = async () => {
     try {
-      const db = getFirestore();
       const session = await getUserSession();
-      const customerRef = doc(db, 'UsersData', session.phone, 'PlaceOrders', selectedDueUser.phone);
-      const snap = await getDoc(customerRef);
-      if (!snap.exists()) throw new Error("Customer not found");
-
-      const originalOrders = snap.data().orders || [];
       let updated = false;
 
-      const newOrders = originalOrders.map(o => {
-        const payAmount = Number(paidInputs[o.id]);
-        if (!payAmount) return o;
+      for (const order of selectedDueUser.orders) {
+        const payAmount = Number(paidInputs[order.id]);
+        if (!payAmount) continue;
 
         updated = true;
-        const currentPaid = Number(o.AmountStatus?.Paid || 0);
-        const currentUnpaid = Number(o.AmountStatus?.Unpaid || o.AmountStatus?.unPaid || 0);
+        const currentPaid = Number(order.paid_advance || 0);
+        const newPaid = currentPaid + payAmount;
+        
+        const newAmountStatus = newPaid >= Number(order.amount) ? 'Paid' : 'Partial';
 
-        return {
-          ...o,
-          AmountStatus: { Paid: currentPaid + payAmount, Unpaid: currentUnpaid - payAmount }
-        };
-      });
+        await updateOrder(order.id, {
+          paid_advance: newPaid,
+          amount_status: newAmountStatus
+        });
+      }
 
       if (updated) {
-        await updateDoc(customerRef, { orders: newOrders });
         setPaymentModalVisible(false);
         setPaidInputs({});
-        Alert.alert("Success", "Payments recorded successfully");
-        initializeDashboard(true); // Force refresh to update financials
+        Alert.alert(t('success'), t('paymentsRecorded'));
+        initializeDashboard(true);
       }
     } catch (e) {
       Alert.alert("Error", "Payment update failed");
@@ -505,33 +430,33 @@ export default function AdminDashboard() {
             onPress={() => setShowAmount(!showAmount)}
             activeOpacity={0.7}
           >
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Financial Overview</Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>{t('financialOverview')}</Text>
             <Text style={{ fontSize: 18, color: colors.primary }}>{showAmount ? '▼' : '▶'}</Text>
           </TouchableOpacity>
 
           {showAmount ? (
             <View style={styles.cardBody}>
-              {renderStatRow("Total Revenue", `Rs. ${ordersData.paidAmount}`, colors.primary)}
+              {renderStatRow(t('totalRevenue'), `${t('rs.')} ${ordersData.paidAmount}`, colors.primary)}
 
               <View style={{ marginLeft: 15, borderLeftWidth: 1, borderLeftColor: colors.divider, paddingLeft: 10 }}>
-                {renderStatRow("• Stitching", `Rs. ${ordersData.paidAmount - ordersData.fabricRevenue}`, colors.subText)}
-                {renderStatRow("• Fabric", `Rs. ${ordersData.fabricRevenue}`, colors.subText)}
+                {renderStatRow(`• ${t('stitching')}`, `${t('rs.')} ${ordersData.paidAmount - ordersData.fabricRevenue}`, colors.subText)}
+                {renderStatRow(`• ${t('fabric')}`, `${t('rs.')} ${ordersData.fabricRevenue}`, colors.subText)}
               </View>
               <TouchableOpacity
                 disabled={ordersData.unpaidAmount <= 0}
                 onPress={() => fetchUnpaidUsers()}
               >
                 {renderStatRow(
-                  "Unpaid Due (Tap to View)",
-                  `Rs. ${ordersData.unpaidAmount}`,
+                  t('unpaidDueTap'),
+                  `${t('rs.')} ${ordersData.unpaidAmount}`,
                   colors.danger
                 )}
               </TouchableOpacity>
 
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-              {renderStatRow("Total Expenses", `Rs. ${ordersData.expenses}`, colors.warning)}
+              {renderStatRow(t('totalExpenses'), `${t('rs.')} ${ordersData.expenses}`, colors.warning)}
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-              {renderStatRow("Net Profit", `Rs. ${ordersData.finalAmount}`, colors.success)}
+              {renderStatRow(t('netProfit'), `${t('rs.')} ${ordersData.finalAmount}`, colors.success)}
             </View>
           ) : (
             <Text style={[styles.hiddenText, { color: colors.subText }]}>Tap to reveal financial data</Text>
@@ -561,7 +486,7 @@ export default function AdminDashboard() {
             onPress={() => setShowDateFilter(!showDateFilter)}
           >
             <Text style={{ color: colors.primary, fontWeight: '600' }}>
-              {showDateFilter ? 'Hide Date Filter' : 'Custom Date Range'}
+              {showDateFilter ? t('hideDateFilter') : t('customDateRange')}
             </Text>
           </TouchableOpacity>
 
@@ -572,13 +497,13 @@ export default function AdminDashboard() {
                   style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
                   onPress={() => setShowPicker({ type: 'from', visible: true })}
                 >
-                  <Text style={{ color: fromDate ? colors.text : colors.placeholder }}>{fromDate || 'From Date'}</Text>
+                  <Text style={{ color: fromDate ? colors.text : colors.placeholder }}>{fromDate || t('fromDate')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.dateInput, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
                   onPress={() => setShowPicker({ type: 'to', visible: true })}
                 >
-                  <Text style={{ color: toDate ? colors.text : colors.placeholder }}>{toDate || 'To Date'}</Text>
+                  <Text style={{ color: toDate ? colors.text : colors.placeholder }}>{toDate || t('toDate')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.searchBtn, { backgroundColor: colors.primary }]} onPress={handleDateFilter}>
                   <Text style={{ color: '#FFF' }}>🔍</Text>
@@ -588,32 +513,32 @@ export default function AdminDashboard() {
           )}
         </View>
 
-        <Text style={[styles.sectionHeader, { color: colors.subText }]}>STATS FOR: {periodDisplayText}</Text>
+        <Text style={[styles.sectionHeader, { color: colors.subText }]}>{t('statsFor')}: {periodDisplayText}</Text>
 
         {/* 3. ORDER STATISTICS */}
         <TouchableOpacity
           style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}
-          onPress={() => { setModalTitle('Detailed Orders'); setModalVisible(true); }}
+          onPress={() => { setModalTitle(t('detailedOrders')); setModalVisible(true); }}
           disabled={ordersData.total <= 0}
         >
           <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Order Statistics</Text>
-            <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.total} Orders</Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>{t('orderStatistics')}</Text>
+            <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.total} {t('totalOrders')}</Text>
           </View>
 
           <View style={{ paddingVertical: 5 }}>
             {/* Row 1 */}
             <View style={styles.statsGrid}>
               <View style={styles.gridItem}>
-                <Text style={[styles.gridLabel, { color: colors.subText }]}>Complete</Text>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>{t('complete')}</Text>
                 <Text style={[styles.gridValue, { color: colors.success }]}>{ordersData.complete}</Text>
               </View>
               <View style={styles.gridItem}>
-                <Text style={[styles.gridLabel, { color: colors.subText }]}>Pending</Text>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>{t('pending')}</Text>
                 <Text style={[styles.gridValue, { color: colors.warning }]}>{ordersData.pending}</Text>
               </View>
               <View style={styles.gridItem}>
-                <Text style={[styles.gridLabel, { color: colors.subText }]}>In Process</Text>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>{t('inprocess')}</Text>
                 <Text style={[styles.gridValue, { color: colors.primary }]}>{ordersData.inprocess}</Text>
               </View>
             </View>
@@ -621,11 +546,11 @@ export default function AdminDashboard() {
             {/* Row 2 */}
             <View style={[styles.statsGrid, { marginTop: 20 }]}>
               <View style={styles.gridItem}>
-                <Text style={[styles.gridLabel, { color: colors.subText }]}>Delivered</Text>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>{t('delivered')}</Text>
                 <Text style={[styles.gridValue, { color: colors.text }]}>{ordersData.delivered}</Text>
               </View>
               <View style={styles.gridItem}>
-                <Text style={[styles.gridLabel, { color: colors.subText }]}>Urgent</Text>
+                <Text style={[styles.gridLabel, { color: colors.subText }]}>{t('urgent')}</Text>
                 <Text style={[styles.gridValue, { color: colors.danger }]}>{ordersData.totalUrgent}</Text>
               </View>
               {/* Empty item to balance grid alignment */}
@@ -637,26 +562,26 @@ export default function AdminDashboard() {
         {/* 4. FABRIC SALES SUMMARY */}
         <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>👔 Fabric Summary</Text>
-            <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.metersSold.toFixed(1)}m Sold</Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>👔 {t('fabricSummary')}</Text>
+            <Text style={[styles.badge, { backgroundColor: colors.highlightCard, color: colors.primary }]}>{ordersData.metersSold.toFixed(1)}m {t('sold')}</Text>
           </View>
 
           <View style={styles.cardBody}>
-            {renderStatRow("Total Fabric Value", `Rs. ${ordersData.totalFabricSales}`, colors.text)}
+            {renderStatRow(t('totalFabricValue'), `${t('rs.')} ${ordersData.totalFabricSales}`, colors.text)}
             <View style={[styles.divider, { backgroundColor: colors.divider, marginVertical: 8 }]} />
-            {renderStatRow("Collected Revenue", `Rs. ${ordersData.fabricRevenue}`, colors.success)}
-            {renderStatRow("Remaining Due", `Rs. ${ordersData.totalFabricSales - ordersData.fabricRevenue}`, colors.danger)}
+            {renderStatRow(t('collectedRevenue'), `${t('rs.')} ${ordersData.fabricRevenue}`, colors.success)}
+            {renderStatRow(t('remainingDue'), `${t('rs.')} ${ordersData.totalFabricSales - ordersData.fabricRevenue}`, colors.danger)}
           </View>
         </View>
 
         {/* 5. EXPENSES LIST */}
         <View style={[styles.card, { backgroundColor: colors.card, shadowColor: colors.shadow }]}>
           <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>🛍️ Expenses</Text>
-            <Text style={{ color: colors.warning, fontWeight: '700' }}>Rs. {ordersData.expenses}</Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>🛍️ {t('expenses')}</Text>
+            <Text style={{ color: colors.warning, fontWeight: '700' }}>{t('rs.')} {ordersData.expenses}</Text>
           </View>
           {expensesData.length === 0 ? (
-            <Text style={{ textAlign: 'center', padding: 20, color: colors.subText }}>No expenses recorded.</Text>
+            <Text style={{ textAlign: 'center', padding: 20, color: colors.subText }}>{t('noExpenses')}</Text>
           ) : (
             expensesData.map((item, index) => (
               <View key={index} style={[styles.listItem, { borderBottomColor: colors.divider }]}>
@@ -664,7 +589,7 @@ export default function AdminDashboard() {
                   <Text style={[styles.itemTitle, { color: colors.text }]}>{item.type}</Text>
                   <Text style={[styles.itemSub, { color: colors.subText }]}>{item.date}</Text>
                 </View>
-                <Text style={[styles.itemValue, { color: colors.warning }]}>Rs. {item.amount}</Text>
+                <Text style={[styles.itemValue, { color: colors.warning }]}>{t('rs.')} {item.amount}</Text>
               </View>
             ))
           )}
@@ -725,7 +650,7 @@ export default function AdminDashboard() {
                         <View style={styles.orderCardHeader}>
                           <Text style={[styles.orderCustomer, { color: colors.text }]}>{item.customer}</Text>
                           <Text style={{ fontSize: 12, color: item.urgent ? colors.danger : colors.primary, fontWeight: '700' }}>
-                            {item.urgent ? 'URGENT' : 'NORMAL'}
+                            {item.urgent ? t('urgentOrder') : t('normal')}
                           </Text>
                         </View>
                         <Text style={{ color: colors.subText, fontSize: 12 }}>{item.status.toUpperCase()}</Text>
@@ -735,7 +660,7 @@ export default function AdminDashboard() {
                   </View>
                 </TouchableOpacity>
               )}
-              ListEmptyComponent={<Text style={{ textAlign: 'center', color: colors.subText, marginTop: 20 }}>No orders found.</Text>}
+              ListEmptyComponent={<Text style={{ textAlign: 'center', color: colors.subText, marginTop: 20 }}>{t('noOrders')}</Text>}
             />
           </View>
         </View>
@@ -767,8 +692,8 @@ export default function AdminDashboard() {
                     <Text style={[styles.itemSub, { color: colors.subText }]}>{item.phone}</Text>
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
-                    <Text style={[styles.itemValue, { color: colors.danger }]}>Rs. {item.totalDue}</Text>
-                    <Text style={{ fontSize: 10, color: colors.primary }}>Tap to Pay ›</Text>
+                    <Text style={[styles.itemValue, { color: colors.danger }]}>{t('rs.')} {item.totalDue}</Text>
+                    <Text style={{ fontSize: 10, color: colors.primary }}>{t('tapToPay')}</Text>
                   </View>
                 </TouchableOpacity>
               )}
@@ -784,28 +709,28 @@ export default function AdminDashboard() {
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg }]}>
             <View style={styles.dragIndicator} />
             <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Receiving Payment</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>{t('receivingPayment')}</Text>
               <TouchableOpacity onPress={() => setPaymentModalVisible(false)}>
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
             </View>
 
-            <Text style={{ color: colors.subText, marginBottom: 20 }}>Enter amount for {selectedDueUser?.name}</Text>
+            <Text style={{ color: colors.subText, marginBottom: 20 }}>{t('enterAmountFor', { name: selectedDueUser?.name })}</Text>
 
             <ScrollView style={{ maxHeight: 300 }}>
               {selectedDueUser?.orders.map((order, idx) => (
                 <View key={order.id} style={{ marginBottom: 15 }}>
                   <Text style={{ color: colors.text, fontSize: 14, marginBottom: 5 }}>
-                    Order #{idx + 1} ({order.orderType}) - Due: <Text style={{ fontWeight: 'bold' }}>Rs.{order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid}</Text>
+                    Order #{idx + 1} ({order.order_type_top || t('normal')}) - Due: <Text style={{ fontWeight: 'bold' }}>{t('rs.')}{order.amountToPay}</Text>
                   </Text>
                   <TextInput
                     style={[styles.input, { backgroundColor: colors.inputBg, color: colors.text, borderColor: colors.border }]}
-                    placeholder="Enter Amount"
+                    placeholder={t('enter_amount')}
                     placeholderTextColor={colors.placeholder}
                     keyboardType="numeric"
                     value={paidInputs[order.id] || ''}
                     onChangeText={(t) => {
-                      const max = Number(order.AmountStatus?.Unpaid || order.AmountStatus?.unPaid || 0);
+                      const max = Number(order.amountToPay || 0);
                       if (Number(t) > max) return;
                       setPaidInputs(p => ({ ...p, [order.id]: t }));
                     }}
@@ -815,7 +740,7 @@ export default function AdminDashboard() {
             </ScrollView>
 
             <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary }]} onPress={handlePaymentUpdate}>
-              <Text style={styles.primaryButtonText}>Confirm Payment</Text>
+              <Text style={styles.primaryButtonText}>{t('confirmPayment')}</Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -828,9 +753,9 @@ export default function AdminDashboard() {
             <View style={[styles.iconCircle, { backgroundColor: colors.warning + '20' }]}>
               <Text style={{ fontSize: 32 }}>⚠️</Text>
             </View>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Setup Required</Text>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('setupRequired')}</Text>
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
-              Please complete your shop configuration to use the app effectively.
+              {t('setupRequiredDesc')}
             </Text>
 
             <View style={{ width: '100%', backgroundColor: colors.highlightCard, borderRadius: 10, padding: 15, marginBottom: 20 }}>
@@ -849,7 +774,7 @@ export default function AdminDashboard() {
                 navigation.navigate('Profile');
               }}
             >
-              <Text style={[styles.modalButtonText, { color: '#FFF' }]}>OK, I'll Add Them</Text>
+              <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('okIllAddThem')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -862,9 +787,9 @@ export default function AdminDashboard() {
             <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
               <Text style={{ fontSize: 32 }}>🔒</Text>
             </View>
-            <Text style={[styles.modalTitle, { color: colors.danger }]}>Access Expired</Text>
+            <Text style={[styles.modalTitle, { color: colors.danger }]}>{t('accessExpired')}</Text>
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
-              Your 2-month free trial period has ended. Please contact the administrator to renew your subscription.
+              {t('trialEndedDesc')}
             </Text>
 
             <TouchableOpacity

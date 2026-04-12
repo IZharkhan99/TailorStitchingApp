@@ -16,8 +16,8 @@ import {
   Animated,
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { doc, getDoc, getDocFromCache, getDocFromServer } from 'firebase/firestore';
-import { db } from '../Firebase/FirebaseConfig';
+import { checkUserExists, loginUser } from '../Services/authService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 
 import { getUserSession } from '../Components/getUserSession';
 import { saveUserSession } from '../Components/saveUserSession';
@@ -122,23 +122,11 @@ const RoleToggle = ({ selectedRole, setSelectedRole, colors }) => (
 
 // --- Main Component ---
 const Login = ({ navigation }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const { setUser } = useAuth();
 
-  // Theme Colors Memoized
-  const colors = useMemo(() => ({
-    background: isDark ? '#121212' : '#f5f5f5',
-    card: isDark ? '#1E1E1E' : '#ffffff',
-    text: isDark ? '#ffffff' : '#333333',
-    subText: isDark ? '#bbbbbb' : '#666666',
-    modalBg: isDark ? '#252525' : '#ffffff',
-    inputBg: isDark ? '#2C2C2C' : '#ffffff',
-    placeholder: isDark ? '#888888' : '#999999',
-    border: isDark ? '#333333' : '#e0e0e0',
-    primary: '#007bff',
-    error: '#ff4d4d',
-  }), [isDark]);
+
 
   // State
   const [state, setState] = useState({
@@ -182,26 +170,7 @@ const Login = ({ navigation }) => {
     return () => { mounted = false; };
   }, []);
 
-  // Firebase Helper: Offline First Pattern
-  const fetchUserDocument = async (formattedPhone) => {
-    const userDocRef = doc(db, 'UsersData', formattedPhone);
-    try {
-      // Try Cache First
-      Logger.info('Attempting fetch from cache...');
-      const docSnap = await getDocFromCache(userDocRef);
-      if (docSnap.exists()) return docSnap;
-    } catch (e) {
-      Logger.info('Cache miss or error, switching to server...');
-    }
 
-    // Fallback to Server
-    try {
-      return await getDocFromServer(userDocRef);
-    } catch (e) {
-      Logger.error('Server fetch failed', e);
-      throw e;
-    }
-  };
 
   const handleCheckPhone = async () => {
     setErrors({ phone: '', pass: '', name: '', address: '' });
@@ -212,9 +181,9 @@ const Login = ({ navigation }) => {
     const formattedPhone = normalizePhone(state.phoneNumber);
 
     try {
-      const userSnap = await fetchUserDocument(formattedPhone);
+      const user = await checkUserExists(formattedPhone);
 
-      if (userSnap.exists()) {
+      if (user) {
         updateState('mode', LoginModes.LOGIN);
         updateState('password', '');
       } else {
@@ -285,18 +254,17 @@ const Login = ({ navigation }) => {
     updateState('isLoading', true);
 
     try {
-      const userSnap = await fetchUserDocument(formattedPhone);
+      const user = await checkUserExists(formattedPhone);
 
-      if (!userSnap.exists()) {
+      if (!user) {
         showAlert('User Not Found', 'Please register first.');
         updateState('mode', LoginModes.REGISTER);
         updateState('password', '');
         return;
       }
 
-      const userData = userSnap.data();
       // Note: In production, use hashed passwords. Comparing plaintext as per existing logic.
-      if (userData.Password !== state.password) {
+      if (user.password !== state.password) {
         showAlert('Login Failed', 'Incorrect password.');
         updateState('isLoading', false);
         return;
@@ -304,10 +272,10 @@ const Login = ({ navigation }) => {
 
       await saveUserSession({
         phone: formattedPhone,
-        role: userData.Role,
+        role: user.role,
       });
 
-      setUser({ phone: formattedPhone, role: userData.Role });
+      setUser({ phone: formattedPhone, role: user.role });
     } catch (error) {
       Logger.error('Login Error', error);
       showAlert('Login Failed', 'Something went wrong. Please try again.');
@@ -333,19 +301,19 @@ const Login = ({ navigation }) => {
               style={styles.logo}
               resizeMode="contain"
             />
-            <Text style={[styles.title, { color: colors.text }]}>STITCHING APP</Text>
+            <Text style={[styles.title, { color: colors.text }]}>{t('appName')}</Text>
             <Text style={[styles.subtitle, { color: colors.subText }]}>
               {state.mode === LoginModes.LOGIN
-                ? 'Welcome back! Login to continue.'
+                ? t('welcomeBack')
                 : state.mode === LoginModes.REGISTER
-                  ? 'Join us! Create a new account.'
+                  ? t('createAccount')
                   : 'Enter your phone number to get started.'}
             </Text>
           </View>
 
           <View style={styles.formContainer}>
             <CustomInput
-              label="Phone Number"
+              label={t('phoneNumber')}
               value={state.phoneNumber}
               onChangeText={(text) => {
                 updateState('phoneNumber', text);
@@ -381,7 +349,7 @@ const Login = ({ navigation }) => {
                 {state.mode === LoginModes.REGISTER && (
                   <>
                     <CustomInput
-                      label={state.selectedRole === 'Tailor' ? 'Shop Name / Full Name' : 'Full Name'}
+                      label={state.selectedRole === 'Tailor' ? t('shopName') : t('fullName')}
                       value={state.name}
                       onChangeText={(text) => {
                         updateState('name', text);
@@ -393,7 +361,7 @@ const Login = ({ navigation }) => {
                       error={errors.name}
                     />
                     <CustomInput
-                      label="Address"
+                      label={t('address')}
                       value={state.address}
                       onChangeText={(text) => {
                         updateState('address', text);
@@ -408,7 +376,7 @@ const Login = ({ navigation }) => {
                 )}
 
                 <CustomInput
-                  label="Password"
+                  label={t('password')}
                   value={state.password}
                   onChangeText={(text) => {
                     updateState('password', text);
@@ -448,7 +416,7 @@ const Login = ({ navigation }) => {
                     <ActivityIndicator color="#fff" />
                   ) : (
                     <Text style={styles.buttonText}>
-                      {state.mode === LoginModes.LOGIN ? 'Login' : 'Send OTP'}
+                      {state.mode === LoginModes.LOGIN ? t('login') : t('sendOtp')}
                     </Text>
                   )}
                 </TouchableOpacity>

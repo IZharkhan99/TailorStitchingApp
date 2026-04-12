@@ -11,49 +11,27 @@ import {
   ActivityIndicator,
   Image,
 } from 'react-native';
-import {
-  getAuth,
-  PhoneAuthProvider,
-  signInWithCredential,
-} from 'firebase/auth';
-import { db } from '../Firebase/FirebaseConfig';
-import { doc, setDoc, getDoc, updateDoc } from 'firebase/firestore';
+import { registerUser, updatePassword } from '../Services/authService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import formatDateTime from '../Components/formateDateTime';
 import { saveUserSession } from '../Components/saveUserSession';
 import { useAuth } from '../ContextAPI/AuthProvider';
 import { useLocation } from '../Components/useLocation';
-import { initOneSignalUser, getOneSignalData } from '../Components/OneSignalHelper';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 
 const OtpVerification = ({ navigation, route }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
-
-  // Dynamic colors based on theme
-  const colors = {
-    background: isDark ? '#121212' : '#f8fcff',
-    card: isDark ? '#1E1E1E' : '#ffffff',
-    text: isDark ? '#ffffff' : '#222222',
-    subText: isDark ? '#bbbbbb' : '#777777',
-    highlightCard: isDark ? '#1A2A3A' : '#E0F7FF',
-    modalBg: isDark ? '#1E1E1E' : '#ffffff',
-    inputBg: isDark ? '#2C2C2C' : '#ffffff',
-    placeholder: isDark ? '#888888' : 'gray',
-    border: isDark ? '#333333' : '#cccccc',
-    divider: isDark ? '#333333' : '#eee',
-    iconTint: '#1e90ff',
-  };
+  const { theme, colors, isDark } = useTheme();
 
   const length = 6;
   const [otp, setOtp] = useState([]);
   const [error, setError] = useState('');
   const [isGenerating, setIsGenerating] = useState(true);
-  const [isOneSignalReady, setIsOneSignalReady] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const inputs = useRef([]);
   const { UsersInfo } = route.params;
   const { login } = useAuth();
   const { location, locationReady } = useLocation();
+  const { t } = useLanguage();
 
   // 🔹 On mount
   useEffect(() => {
@@ -61,27 +39,9 @@ const OtpVerification = ({ navigation, route }) => {
 
     // Start OTP generation
     getOTP();
-
-    // Initialize OneSignal user
-    initOneSignal();
-
   }, []);
 
-  // 🔹 Initialize OneSignal
-  const initOneSignal = async () => {
-    try {
-      const result = await initOneSignalUser(UsersInfo?.Phone);
-      if (result?.oneSignalId) {
-        console.log('✅ OneSignal ready:', result);
-      } else {
-        console.warn('⚠️ OneSignal IDs not yet ready');
-      }
-      setIsOneSignalReady(true);
-    } catch (e) {
-      console.error('❌ OneSignal init failed:', e);
-      setIsOneSignalReady(true); // let app continue anyway
-    }
-  };
+
 
   // 🔹 Generate OTP (simulated)
   const getOTP = async () => {
@@ -101,10 +61,10 @@ const OtpVerification = ({ navigation, route }) => {
 
   // 🔹 Loader control — wait for all
   useEffect(() => {
-    if (locationReady && isOneSignalReady && otp.length > 0) {
+    if (locationReady && otp.length > 0) {
       setIsGenerating(false);
     }
-  }, [locationReady, isOneSignalReady, otp]);
+  }, [locationReady, otp]);
 
   // 🔹 OTP input change
   const handleChange = (text, index) => {
@@ -122,28 +82,42 @@ const OtpVerification = ({ navigation, route }) => {
     }
   };
 
-  // 🔹 Verify OTP (and handle OneSignal + Firestore)
+  // 🔹 Verify OTP
   const handleVerify = async () => {
-    const { oneSignalId, pushToken } = getOneSignalData();
-    console.log('📦 OneSignal Data:', { oneSignalId, pushToken });
     console.log('📍 Location Data:', location);
 
     setIsLoading(true);
 
-    // Here you can plug in actual OTP check if needed
     const enteredCode = otp.join('');
     if (enteredCode.length < length) {
-      setError('Please enter the complete OTP');
+      setError(t('invalidOtp') || 'Please enter the complete OTP');
       setIsLoading(false);
       return;
     }
 
     try {
-      const userRef = doc(db, 'UsersData', UsersInfo.Phone);
-
       if (UsersInfo.Mode === 'changePass') {
-        await updateDoc(userRef, {
+        await updatePassword(UsersInfo.Phone, UsersInfo.Password);
+
+        await saveUserSession({
+          phone: UsersInfo.Phone,
+          role: UsersInfo.Role,
+        });
+
+        await login({ phone: UsersInfo.Phone, role: UsersInfo.Role });
+      }
+      else if (UsersInfo.Mode === 'register') {
+        await registerUser({
+          Phone: UsersInfo.Phone,
+          Name: UsersInfo.Name,
+          Address: UsersInfo.Address || '',
+          Role: UsersInfo.Role,
           Password: UsersInfo.Password,
+          Location: {
+            latitude: location?.latitude ?? 0,
+            longitude: location?.longitude ?? 0,
+            timestamp: location?.timestamp ? new Date(location.timestamp).toLocaleString() : 0,
+          },
         });
 
         await saveUserSession({
@@ -152,87 +126,24 @@ const OtpVerification = ({ navigation, route }) => {
         });
 
         await login({ phone: UsersInfo.Phone, role: UsersInfo.Role });
-        //Alert.alert('Success', 'Password updated successfully!');
-      }
-      else if (UsersInfo.Mode === 'register') {
-        //     // Calculate Expiration Date (2 months from now)
-        const now = new Date();
-        const expiredDate = new Date(now);
-        expiredDate.setMonth(expiredDate.getMonth() + 2);
-
-        //     // Helper to format date as DD/MM/YYYY h:mm A
-        const formatExpiredDate = (date) => {
-          const day = String(date.getDate()).padStart(2, '0');
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const year = date.getFullYear();
-          let hours = date.getHours();
-          const minutes = String(date.getMinutes()).padStart(2, '0');
-          const ampm = hours >= 12 ? 'PM' : 'AM';
-          hours = hours % 12;
-          hours = hours ? hours : 12;
-          return `${day}/${month}/${year} ${hours}:${minutes} ${ampm}`;
-        };
-
-        //     // New registration
-        let userDoc = {
-          uid: UsersInfo.Phone,
-          Name: UsersInfo.Name,
-          Phone: UsersInfo.Phone,
-          Password: UsersInfo.Password,
-          Image: '',
-          Address: UsersInfo.Address,
-          Location: {
-            latitude: location?.latitude ?? 0,
-            longitude: location?.longitude ?? 0,
-            timestamp: location?.timestamp
-              ? new Date(location.timestamp).toLocaleString()
-              : 0,
-          },
-          Role: UsersInfo.Role,
-          createdAt: formatDateTime(),
-          ExpiredOn: formatExpiredDate(expiredDate),
-          OneSignalId: oneSignalId || null,
-          PushToken: pushToken || null,
-        };
-
-        if (UsersInfo.Role === 'Tailor') {
-          userDoc = {
-            ...userDoc,
-            profilePicture: false,
-            costList: false,
-            garmentsFeature: false,
-            measurementFeature: false,
-            Ratings: [],
-          };
-        }
-
-        await setDoc(userRef, userDoc);
-
-        await saveUserSession({
-          phone: userDoc.Phone,
-          role: userDoc.Role,
-        });
-
-        await login({ phone: userDoc.Phone, role: userDoc.Role });
-        //Alert.alert('Success', 'Registration completed!');
       }
       else {
-        Alert.alert('Error', 'Invalid mode provided.');
+        Alert.alert(t('error') || 'Error', 'Invalid mode provided.');
       }
 
       setIsLoading(false);
     } catch (error) {
       console.error('❌ OTP verification failed:', error);
       setIsLoading(false);
-      Alert.alert('Error', 'Something went wrong. Try again.');
+      Alert.alert(t('error') || 'Error', String(error.message || 'Something went wrong. Try again.'));
     }
   };
 
-  // 🔹 Unified Loader for all (OTP + OneSignal + Location)
+  // 🔹 Unified Loader for all (OTP + Location)
   if (isGenerating) {
     return (
       <View style={[styles.loaderContainer, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.iconTint} />
+        <ActivityIndicator size="large" color={colors.primary} />
         <Text style={[styles.loaderText, { color: colors.text }]}>Generating OTP . . .</Text>
       </View>
     );
@@ -243,9 +154,9 @@ const OtpVerification = ({ navigation, route }) => {
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <View style={styles.innerContainer}>
         <View style={{ alignItems: 'center', marginBottom: 20 }}>
-          <Image source={require('../Resource/sewing-machine.png')} style={{ width: 100, height: 100, tintColor: colors.iconTint }} />
+          <Image source={require('../Resource/sewing-machine.png')} style={{ width: 100, height: 100, tintColor: colors.primary }} />
         </View>
-        <Text style={[styles.title, { color: colors.text }]}>Verify OTP</Text>
+        <Text style={[styles.title, { color: colors.text }]}>{t('verifyOtp')}</Text>
         <Text style={[styles.subtitle, { color: colors.subText }]}>
           Enter the 6-digit code sent to {UsersInfo.Phone}
         </Text>
@@ -290,7 +201,7 @@ const OtpVerification = ({ navigation, route }) => {
           {isLoading ? (
             <ActivityIndicator color="#fff" />
           ) : (
-            <Text style={styles.buttonText}>Verify</Text>
+            <Text style={styles.buttonText}>{t('verifyOtp')}</Text>
           )}
         </TouchableOpacity>
       </View>

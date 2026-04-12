@@ -18,18 +18,8 @@ import {
   RefreshControl
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  doc,
-  updateDoc,
-  deleteDoc,
-  query,
-  orderBy,
-  getDocsFromCache,
-  getDocsFromServer
-} from '@react-native-firebase/firestore';
+import { getOrders, updateOrder, deleteOrder } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import AppIcons from '../Components/AppIcons';
@@ -47,29 +37,8 @@ const icons = {
 };
 
 const PendingOrder = ({ navigation, route }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
-
-  // --- THEME & COLORS ---
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    urgent: '#FF3B30',
-    highlight: isDark ? '#1A2A3A' : '#E0F7FF',
-    overlay: 'rgba(0,0,0,0.6)',
-    featureBg: isDark ? '#2C2C2C' : '#f8f9fa',
-    shadow: isDark ? '#000000' : '#8898AA',
-  };
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
   // --- STATE ---
   const [orders, setOrders] = useState([]);
@@ -94,63 +63,49 @@ const PendingOrder = ({ navigation, route }) => {
   // Monitoring
   const [alertedOrders, setAlertedOrders] = useState(new Set());
 
-  // --- DATA FETCHING STRATEGY ---
-  const fetchWithCacheStrategy = async (queryRef, forceServer = false) => {
-    try {
-      if (forceServer) throw new Error("Force Refresh");
-      const snapshot = await getDocsFromCache(queryRef);
-      if (snapshot.empty) throw new Error("Cache empty");
-      return snapshot;
-    } catch (e) {
-      return await getDocsFromServer(queryRef);
-    }
-  };
-
   const fetchOrders = async (forceRefresh = false) => {
     if (!forceRefresh) setLoading(true);
     try {
       const session = await getUserSession();
       const uniquePhone = session?.phone;
-      if (!uniquePhone) {
-        setLoading(false);
-        return;
-      }
+      if (!uniquePhone) return;
 
-      const app = getApp();
-      const db = getFirestore(app);
-      const ordersRef = collection(db, 'UsersData', uniquePhone, 'PlaceOrders');
-      const q = query(ordersRef);
-
-      const snapshot = await fetchWithCacheStrategy(q, forceRefresh);
+      const { data } = await getOrders(uniquePhone, { status: ['pending', 'inprocess'] }, forceRefresh);
+      
       const grouped = {};
-
-      snapshot.docs.forEach(docSnapshot => {
-        const customerData = docSnapshot.data();
-        const customerId = docSnapshot.id;
-
-        if (customerData.orders && Array.isArray(customerData.orders)) {
-          const pendingOrders = customerData.orders.filter(
-            o => o.Status === 'pending' || o.Status === 'inprocess'
-          );
-
-          if (pendingOrders.length > 0) {
-            // Create a unique key to group by customer details
-            const key = `${customerData.phone}_${customerId}`;
-            grouped[key] = {
-              id: customerId,
-              ...customerData,
-              orders: pendingOrders,
-              // Store full orders array for updates/deletions logic
-              allOrdersRef: customerData.orders
-            };
-          }
+      data.forEach(o => {
+        const key = o.customer_phone;
+        if (!grouped[key]) {
+          grouped[key] = {
+            id: key,
+            name: o.customer_name,
+            phone: o.customer_phone,
+            address: o.customer_address,
+            image: o.customer_image,
+            orders: [],
+            allOrdersRef: []
+          };
         }
+        
+        grouped[key].orders.push({
+          ...o,
+          Status: o.status,
+          orderType: o.order_type_top || (o.is_urgent ? 'Urgent' : 'Normal'),
+          design: {
+            designType: o.design_type,
+            measurements: o.measurements,
+            garmentFeatures: o.garment_features
+          },
+          clothType: o.cloth_type,
+          orderAt: o.order_date || o.created_at,
+          completeAt: o.complete_date,
+          additionalInstructions: o.additional_instructions
+        });
       });
 
       const orderList = Object.values(grouped);
       setOrders(orderList);
 
-      // Apply filter immediately to ensure UI consistency
       if (search.trim()) {
         applyFilter(search, orderList);
       } else {
@@ -181,8 +136,8 @@ const PendingOrder = ({ navigation, route }) => {
             const deadline = order.completeAt.toDate ? order.completeAt.toDate() : new Date(order.completeAt);
             if (deadline instanceof Date && !isNaN(deadline) && now > deadline) {
               Alert.alert(
-                "🚨 Deadline Reached!",
-                `Order for ${customer.name} (${order.design?.designType || 'Custom'}) is now due!`
+                t('urgentOrderDetected'),
+                t('orderDueAlert', { name: customer.name, design: order.design?.designType || 'Custom' })
               );
               setAlertedOrders(prev => {
                 const next = new Set(prev);
@@ -199,9 +154,9 @@ const PendingOrder = ({ navigation, route }) => {
   }, [orders, alertedOrders]);
 
   const formatDeadline = (completeAt) => {
-    if (!completeAt) return 'No Deadline';
+    if (!completeAt) return t('noDeadline');
     const date = completeAt.toDate ? completeAt.toDate() : new Date(completeAt);
-    if (!(date instanceof Date) || isNaN(date)) return 'Invalid Date';
+    if (!(date instanceof Date) || isNaN(date)) return t('invalidDate');
 
     const day = String(date.getDate()).padStart(2, '0');
     const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -260,19 +215,13 @@ const PendingOrder = ({ navigation, route }) => {
     setProcessingOrderId(orderId);
     try {
       const session = await getUserSession();
-      const db = getFirestore();
       const uniquePhone = session?.phone;
-      const customerDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedCustomer.id);
 
-      // 1. Update the master list for Firestore
-      const updatedAllOrders = selectedCustomer.allOrdersRef.map(o => {
-        if (String(o.id) === String(orderId)) {
-          return { ...o, Status: newStatus.toLowerCase(), CompletedAt: formatDateTime() };
-        }
-        return o;
+      // Update via dataService
+      await updateOrder(orderId, {
+        status: newStatus.toLowerCase(),
+        complete_date: formatDateTime()
       });
-
-      await updateDoc(customerDocRef, { orders: updatedAllOrders });
 
       Alert.alert("Success", `Order marked as ${newStatus}`);
 
@@ -285,7 +234,6 @@ const PendingOrder = ({ navigation, route }) => {
       );
 
       // 2. Update local state BUT DO NOT REMOVE ITEM YET
-      // We keep it visible so the user sees the status change in the open modal.
       const updatedViewOrders = selectedCustomer.orders.map(o => {
         if (String(o.id) === String(orderId)) {
           return { ...o, Status: newStatus.toLowerCase() };
@@ -293,24 +241,20 @@ const PendingOrder = ({ navigation, route }) => {
         return o;
       });
 
-      // 3. Check if we should close the modal (Only if ALL items are finished)
+      // 3. Check if we should close the modal
       const hasPendingWork = updatedViewOrders.some(o =>
         o.Status === 'pending' || o.Status === 'inprocess'
       );
 
       if (!hasPendingWork) {
-        // If everything is done, close the modal
         setSelectedCustomer(null);
       } else {
-        // Update local state to show the new status badge
         setSelectedCustomer(prev => ({
           ...prev,
-          orders: updatedViewOrders,
-          allOrdersRef: updatedAllOrders
+          orders: updatedViewOrders
         }));
       }
 
-      // 4. Refresh background data
       fetchOrders(true);
 
     } catch (error) {
@@ -330,30 +274,22 @@ const PendingOrder = ({ navigation, route }) => {
     if (!orderToDelete || !selectedCustomer) return;
 
     try {
-      const session = await getUserSession();
-      const db = getFirestore();
-      const uniquePhone = session?.phone;
-      const customerDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', selectedCustomer.id);
+      await deleteOrder(orderToDelete.id);
 
-      const newOrders = selectedCustomer.allOrdersRef.filter(o => o.id !== orderToDelete.id);
+      const newOrders = selectedCustomer.orders.filter(o => o.id !== orderToDelete.id);
 
       if (newOrders.length === 0) {
-        await deleteDoc(customerDocRef);
         setSelectedCustomer(null);
       } else {
-        await updateDoc(customerDocRef, { orders: newOrders });
-        // Update local state immediately
         setSelectedCustomer(prev => ({
           ...prev,
-          orders: prev.orders.filter(o => o.id !== orderToDelete.id),
-          allOrdersRef: newOrders
+          orders: newOrders
         }));
       }
 
       setShowDeleteModal(false);
       setOrderToDelete(null);
 
-      // Refresh data to reflect changes
       fetchOrders(true);
 
     } catch (e) {
@@ -410,17 +346,17 @@ const PendingOrder = ({ navigation, route }) => {
               <Text style={[styles.nameText, { color: colors.text }]} numberOfLines={1}>{item.name}</Text>
               {isUrgent && (
                 <View style={styles.urgentBadge}>
-                  <Text style={styles.urgentText}>URGENT</Text>
+                  <Text style={styles.urgentText}>{t('urgentOrder')}</Text>
                 </View>
               )}
             </View>
             <Text style={[styles.subText, { color: colors.subText }]}>{item.phone}</Text>
             <Text style={[styles.subText, { color: colors.primary }]}>
-              {item.orders.length} Pending Order{item.orders.length > 1 ? 's' : ''}
+              {item.orders.length} {item.orders.length > 1 ? t('pendingOrderCountPlural') : t('pendingOrderCount')}
             </Text>
             {isUrgent && item.orders.find(o => o.orderType === 'Urgent')?.completeAt && (
               <Text style={[styles.subText, { color: colors.urgent, fontWeight: '600', fontSize: 11, marginTop: 2 }]}>
-                Deadline: {formatDeadline(item.orders.find(o => o.orderType === 'Urgent').completeAt)}
+                {t('deadline')}: {formatDeadline(item.orders.find(o => o.orderType === 'Urgent').completeAt)}
               </Text>
             )}
           </View>
@@ -440,7 +376,7 @@ const PendingOrder = ({ navigation, route }) => {
           <Image source={icons.search} style={[styles.searchIcon, { tintColor: colors.subText }]} />
           <TextInput
             style={[styles.searchInput, { color: colors.text }]}
-            placeholder="Search customers..."
+            placeholder={t('searchCustomersPlaceholder')}
             placeholderTextColor={colors.placeholder}
             value={search}
             onChangeText={setSearch}
@@ -473,7 +409,7 @@ const PendingOrder = ({ navigation, route }) => {
           }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
-              <Text style={{ color: colors.subText }}>No pending orders found</Text>
+              <Text style={{ color: colors.subText }}>{t('noPendingOrders')}</Text>
             </View>
           }
         />
@@ -491,7 +427,7 @@ const PendingOrder = ({ navigation, route }) => {
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '90%' }]}>
             <View style={styles.dragIndicator} />
             <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Order Details</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>{t('orderDetails')}</Text>
               <TouchableOpacity onPress={() => setSelectedCustomer(null)}>
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
@@ -538,15 +474,15 @@ const PendingOrder = ({ navigation, route }) => {
                         }}
                         style={[styles.orderHeader, { marginBottom: isExpanded ? 8 : 0 }]}
                       >
-                        <Text style={[styles.designType, { color: colors.text }]}>{order.design?.designType || 'Custom Design'}</Text>
+                        <Text style={[styles.designType, { color: colors.text }]}>{order.design?.designType || t('Custom Design')}</Text>
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
 
                           <View style={{ backgroundColor: isCompleted ? colors.success : "#007AFF", padding: 5, borderRadius: 5 }}>
-                            <Text style={styles.statusText}>{order.Status}</Text>
+                            <Text style={styles.statusText}>{order.Status ? t(order.Status.toLowerCase()) : ''}</Text>
                           </View>
                           <Text> </Text>
                           <View style={[styles.statusBadge, { backgroundColor: order.orderType === 'Urgent' ? colors.urgent : colors.success, marginRight: 8 }]}>
-                            <Text style={styles.statusText}>{order.orderType}</Text>
+                            <Text style={styles.statusText}>{order.orderType === 'Urgent' ? t('urgent') : t('Normal')}</Text>
                           </View>
                           <Text style={{ fontSize: 14, color: colors.subText }}>{isExpanded ? '▲' : '▼'}</Text>
                         </View>
@@ -555,20 +491,20 @@ const PendingOrder = ({ navigation, route }) => {
                       {/* Collapsible Content */}
                       {isExpanded && (
                         <View>
-                          <Text style={[styles.orderDetailText, { color: colors.subText }]}>Cloth: <Text style={{ color: colors.text }}>{order.clothType}</Text></Text>
-                          <Text style={[styles.orderDetailText, { color: colors.subText }]}>Date: <Text style={{ color: colors.text }}>{order.orderAt}</Text></Text>
+                          <Text style={[styles.orderDetailText, { color: colors.subText }]}>{t('cloth')}: <Text style={{ color: colors.text }}>{order.clothType}</Text></Text>
+                          <Text style={[styles.orderDetailText, { color: colors.subText }]}>{t('date')}: <Text style={{ color: colors.text }}>{order.orderAt}</Text></Text>
                           {order.orderType === 'Urgent' && order.completeAt && (
                             <Text style={[styles.orderDetailText, { color: colors.urgent, fontWeight: 'bold' }]}>
-                              Deadline: <Text style={{ color: colors.urgent }}>{formatDeadline(order.completeAt)}</Text>
+                              {t('deadline')}: <Text style={{ color: colors.urgent }}>{formatDeadline(order.completeAt)}</Text>
                             </Text>
                           )}
                           {order.additionalInstructions ? (
-                            <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>Note: {order.additionalInstructions}</Text>
+                            <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>{t('note')}: {order.additionalInstructions}</Text>
                           ) : null}
 
                           {/* Measurements - SHOWN BY DEFAULT */}
                           <View style={styles.measurementsContainer}>
-                            <Text style={[styles.sectionTitle, { color: colors.primary }]}>Measurements</Text>
+                            <Text style={[styles.sectionTitle, { color: colors.primary }]}>{t('measurements')}</Text>
                             <View style={styles.measurementGrid}>
                               {order.design?.measurements?.map((m, i) => (
                                 <View key={i} style={[styles.measurementBox, { backgroundColor: colors.card }]}>
@@ -600,7 +536,7 @@ const PendingOrder = ({ navigation, route }) => {
                             style={[styles.toggleBtn, { borderColor: colors.border }]}
                           >
                             <Text style={{ color: colors.primary, fontWeight: '600' }}>
-                              {showGarment[order.id] ? 'Hide Details' : 'Show Garment Features'}
+                              {showGarment[order.id] ? t('hideDetails') : t('showGarmentFeatures')}
                             </Text>
                           </TouchableOpacity>
 
@@ -628,7 +564,7 @@ const PendingOrder = ({ navigation, route }) => {
                                 onPress={() => setPreviewOrder(order)}
                               >
                                 <AppIcons name="eye" size={18} color={colors.primary} />
-                                <Text style={[styles.gridActionText, { color: colors.primary }]}>Preview</Text>
+                                <Text style={[styles.gridActionText, { color: colors.primary }]}>{t('preview')}</Text>
                               </TouchableOpacity>
 
                               <TouchableOpacity
@@ -636,7 +572,7 @@ const PendingOrder = ({ navigation, route }) => {
                                 onPress={() => handleUpdateNavigation(order)}
                               >
                                 <AppIcons name="create" size={18} color={colors.primary} />
-                                <Text style={[styles.gridActionText, { color: colors.primary }]}>Edit</Text>
+                                <Text style={[styles.gridActionText, { color: colors.primary }]}>{t('edit')}</Text>
                               </TouchableOpacity>
 
                               <TouchableOpacity
@@ -644,7 +580,7 @@ const PendingOrder = ({ navigation, route }) => {
                                 onPress={() => promptDeleteOrder(order)}
                               >
                                 <Image source={icons.trash} style={{ width: 18, height: 18, tintColor: colors.danger }} />
-                                <Text style={[styles.gridActionText, { color: colors.danger }]}>Delete</Text>
+                                <Text style={[styles.gridActionText, { color: colors.danger }]}>{t('delete')}</Text>
                               </TouchableOpacity>
 
                               <TouchableOpacity
@@ -658,7 +594,7 @@ const PendingOrder = ({ navigation, route }) => {
                                   <ActivityIndicator size="small" color="#FFF" />
                                 ) : (
                                   <Text style={[styles.gridActionText, { color: isCompleted ? '#666' : '#FFF' }]}>
-                                    {isCompleted ? 'Done' : (isPending ? 'inprocess' : 'complete')}
+                                    {isCompleted ? t('done') : (isPending ? t('inProcess') : t('complete'))}
                                   </Text>
                                 )}
                               </TouchableOpacity>
@@ -687,7 +623,7 @@ const PendingOrder = ({ navigation, route }) => {
           <View style={[styles.bottomSheetContent, { backgroundColor: colors.modalBg, height: '90%' }]}>
             <View style={styles.dragIndicator} />
             <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Order Preview</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>{t('orderPreview')}</Text>
               <TouchableOpacity onPress={() => setPreviewOrder(null)}>
                 <Text style={{ fontSize: 20, color: colors.subText }}>✕</Text>
               </TouchableOpacity>
@@ -697,16 +633,16 @@ const PendingOrder = ({ navigation, route }) => {
               <ScrollView contentContainerStyle={{ paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
                 <View style={[styles.orderCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
                   <Text style={[styles.designType, { color: colors.text, marginBottom: 8 }]}>{previewOrder.design?.designType || 'Custom Design'}</Text>
-                  <Text style={[styles.orderDetailText, { color: colors.subText }]}>Cloth: <Text style={{ color: colors.text }}>{previewOrder.clothType}</Text></Text>
-                  <Text style={[styles.orderDetailText, { color: colors.subText }]}>Date: <Text style={{ color: colors.text }}>{previewOrder.orderAt}</Text></Text>
+                  <Text style={[styles.orderDetailText, { color: colors.subText }]}>{t('cloth')}: <Text style={{ color: colors.text }}>{previewOrder.clothType}</Text></Text>
+                  <Text style={[styles.orderDetailText, { color: colors.subText }]}>{t('date')}: <Text style={{ color: colors.text }}>{previewOrder.orderAt}</Text></Text>
                   {previewOrder.additionalInstructions ? (
-                    <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>Note: {previewOrder.additionalInstructions}</Text>
+                    <Text style={[styles.orderDetailText, { color: colors.text, fontStyle: 'italic', marginTop: 4 }]}>{t('note')}: {previewOrder.additionalInstructions}</Text>
                   ) : null}
                 </View>
 
                 {/* Measurements */}
                 <View style={styles.measurementsContainer}>
-                  <Text style={[styles.sectionTitle, { color: colors.primary }]}>Measurements</Text>
+                  <Text style={[styles.sectionTitle, { color: colors.primary }]}>{t('measurements')}</Text>
                   <View style={styles.measurementGrid}>
                     {previewOrder.design?.measurements?.map((m, i) => (
                       <View key={i} style={[styles.measurementBox, { backgroundColor: colors.card }]}>
@@ -731,7 +667,7 @@ const PendingOrder = ({ navigation, route }) => {
 
                 {/* Garments */}
                 <View style={[styles.garmentContainer, { marginTop: 20 }]}>
-                  <Text style={[styles.sectionTitle, { color: colors.primary }]}>Garment Features</Text>
+                  <Text style={[styles.sectionTitle, { color: colors.primary }]}>{t('garmentFeatures')}</Text>
                   {previewOrder.design?.garmentFeatures?.map((f, i) => (
                     <View key={i} style={[styles.featureRow, { borderBottomColor: colors.divider }]}>
                       <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>{f.section}</Text>
@@ -757,9 +693,9 @@ const PendingOrder = ({ navigation, route }) => {
             <View style={[styles.iconCircle, { backgroundColor: colors.danger + '20' }]}>
               <Text style={{ fontSize: 32 }}>⚠️</Text>
             </View>
-            <Text style={[styles.modalTitle, { color: colors.text }]}>Delete Order</Text>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{t('deleteOrder')}</Text>
             <Text style={[styles.modalMessage, { color: colors.subText }]}>
-              Are you sure? This cannot be undone.
+              {t('deleteOrderConfirm')}
             </Text>
 
             <View style={styles.modalActionRow}>
@@ -767,13 +703,13 @@ const PendingOrder = ({ navigation, route }) => {
                 style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
                 onPress={() => setShowDeleteModal(false)}
               >
-                <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+                <Text style={[styles.modalButtonText, { color: colors.text }]}>{t('cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
                 onPress={performDeleteOrder}
               >
-                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('delete')}</Text>
               </TouchableOpacity>
             </View>
           </View>

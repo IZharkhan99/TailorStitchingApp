@@ -16,19 +16,8 @@ import {
   Platform,
   Dimensions,
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  doc,
-  setDoc,
-  getDocFromCache,
-  getDocFromServer,
-  getDocsFromCache,
-  getDocsFromServer,
-  updateDoc,
-  getDoc,
-} from '@react-native-firebase/firestore';
+import { getCustomers, createCustomer, createOrder, updateOrder, saveDesign, getCosts, getTemplates } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { useFocusEffect } from '@react-navigation/native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { getUserSession } from '../Components/getUserSession';
@@ -131,25 +120,8 @@ const FeedbackModal = ({ visible, title, message, type, onClose, onConfirm, colo
 };
 
 const AddOrder = ({ navigation, route }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
-
-  // --- THEME COLORS --- //
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    highlight: isDark ? '#1A2A3A' : '#E0F7FF',
-  };
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
   // --- STATE --- //
   const [loading, setLoading] = useState(false);
@@ -178,7 +150,7 @@ const AddOrder = ({ navigation, route }) => {
   const [datePickerMode, setDatePickerMode] = useState('date');
 
   // Design Template
-  const [designTypeName, setDesignTypeName] = useState('Select Design');
+  const [designTypeName, setDesignTypeName] = useState(t('selectDesignPlaceholder'));
   const [designTypeData, setDesignTypeData] = useState([]);
   const [showDesignModal, setShowDesignModal] = useState(false);
 
@@ -295,14 +267,9 @@ const AddOrder = ({ navigation, route }) => {
       const uniquePhone = session?.phone;
       if (!uniquePhone) return [];
 
-      const app = getApp();
-      const db = getFirestore(app);
-      const colRef = collection(db, 'UsersData', uniquePhone, 'CostList');
-      const snapshot = await getDocsSmart(colRef);
+      const { data } = await getCosts(uniquePhone);
+      const costs = data || [];
 
-      const costs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-
-      // Sort costs alphabetically by type (A-Z)
       costs.sort((a, b) => {
         const typeA = (a.type || '').toString().toLowerCase();
         const typeB = (b.type || '').toString().toLowerCase();
@@ -321,11 +288,11 @@ const AddOrder = ({ navigation, route }) => {
     try {
       const session = await getUserSession();
       const uniquePhone = session?.phone;
-      const app = getApp();
-      const db = getFirestore(app);
-      const templatesRef = collection(db, 'UsersData', uniquePhone, 'TemplatesData');
-      const snapshot = await getDocsSmart(templatesRef);
-      const templates = snapshot.docs.map(d => ({ name: d.id, ...d.data() }));
+      const { data } = await getTemplates(uniquePhone);
+      
+      // Assumes DB has 'name' or 'design_type'
+      const templates = (data || []).map(d => ({ name: d.name || d.design_type || 'Template', ...d }));
+      
       setDesignTypeData(templates);
       return templates;
     } catch (e) {
@@ -432,7 +399,7 @@ const AddOrder = ({ navigation, route }) => {
 
   const pickImage = async () => {
     if (!phone) {
-      showFeedback('Phone Required', 'Please enter a phone number first.', 'error');
+      showFeedback(t('phoneRequired'), t('phoneRequired'), 'error');
       return;
     }
     try {
@@ -445,9 +412,9 @@ const AddOrder = ({ navigation, route }) => {
 
   const validateForm = () => {
     const newErrors = {};
-    if (!name.trim()) newErrors.name = 'Name is required';
-    if (!phone.trim()) newErrors.phone = 'Phone is required';
-    if (!address.trim()) newErrors.address = 'Address is required';
+    if (!name.trim()) newErrors.name = t('fullName') + ' ' + t('is_required');
+    if (!phone.trim()) newErrors.phone = t('phoneNumber') + ' ' + t('is_required');
+    if (!address.trim()) newErrors.address = t('address') + ' ' + t('is_required');
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -529,7 +496,7 @@ const AddOrder = ({ navigation, route }) => {
 
     const designData = extractDesignData();
     if (designData.garmentFeatures.length === 0) {
-      showFeedback('Validation', 'Please select at least one garment feature.', 'error');
+      showFeedback(t('validation'), t('selectGarmentFeature'), 'error');
       return;
     }
 
@@ -565,7 +532,7 @@ const AddOrder = ({ navigation, route }) => {
 
     inputRefs.current = {};
 
-    showFeedback('Success', 'Item added to cart. You can add more or place the order.', 'success');
+    showFeedback(t('success'), t('itemAddedToCart'), 'success');
   };
 
   const handlePlaceOrUpdateOrder = async () => {
@@ -577,115 +544,107 @@ const AddOrder = ({ navigation, route }) => {
       if (!tailorPhone) throw new Error('No Session');
 
       const customerPhone = normalizePhone(phone);
-      const app = getApp();
-      const db = getFirestore(app);
-
+      
       // 1. Ensure Customer Exists
-      const customerRef = doc(db, 'UsersData', tailorPhone, 'Customers', customerPhone);
-      const customerSnap = await getDocSmart(customerRef);
-      if (!customerSnap.exists()) {
-        await setDoc(customerRef, { name, phone, address, image });
+      const { data: existingCustomers } = await getCustomers(tailorPhone);
+      const exists = existingCustomers.find(c => c.phone === customerPhone);
+      
+      let customerId = exists ? exists.id : null;
+
+      if (!exists) {
+        const { id } = await createCustomer({
+          tailor_phone: tailorPhone,
+          name,
+          phone: customerPhone,
+          address,
+          image_url: image
+        });
+        customerId = id;
       }
 
       // 2. Prepare Current Item
       const currentDesignData = extractDesignData();
       const currentItem = {
-        id: orderId4Update || Math.random().toString(36).substring(2, 15),
-        orderType: orderTypeTop,
-        orderTypeBottom: orderTypeBottom,
+        tailor_phone: tailorPhone,
+        customer_phone: customerPhone,
+        customer_name: name,
+        customer_address: address,
+        customer_image: image,
+        design_type: designTypeName,
+        cloth_type: clothType,
         color: clothColor,
-        clothType,
-        additionalInstructions,
-        design: {
-          designType: designTypeName,
-          ...currentDesignData
-        },
-        Status: 'pending',
-        orderAt: formatDateTime(),
-        completeAt: orderTypeTop === 'Urgent' ? urgentDate : 0,
-        AmountStatus: { Paid: 0, unPaid: 0 },
-        isRated: false,
-        rating: 0,
+        measurements: currentDesignData.measurements,
+        garment_features: currentDesignData.garmentFeatures,
+        additional_instructions: additionalInstructions,
+        order_type_top: orderTypeTop,
+        order_type_bottom: orderTypeBottom,
+        is_urgent: orderTypeTop === 'Urgent' ? 1 : 0,
+        amount: 0,
+        paid_advance: 0,
+        amount_status: 'Unpaid',
+        status: 'pending',
+        complete_date: orderTypeTop === 'Urgent' ? urgentDate.toISOString() : null,
       };
 
-      // 3. Combine with previously added items (if any)
-      // Note: If updating, we only update the specific item, we don't merge with new "Add Another" items usually
-      let finalOrders = [];
-
-      if (isUpdate) {
-        // Fetch existing orders to replace the specific one
-        const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
-        const orderSnap = await getDoc(orderRef);
-        if (orderSnap.exists()) {
-          const existingOrders = orderSnap.data().orders || [];
-          finalOrders = existingOrders.map(o => o.id === orderId4Update ? currentItem : o);
-        } else {
-          finalOrders = [currentItem];
-        }
+      // 3 & 4. Save to Database
+      if (isUpdate && orderId4Update) {
+        await updateOrder(orderId4Update, currentItem);
       } else {
-        // Create list from 'orderItems' + current form state if valid
-        // If user filled form but didn't click 'Add Another', include it.
         const pendingItems = orderItems.map(item => ({
-          id: Math.random().toString(36).substring(2, 15),
-          orderType: item.orderType,
-          orderTypeBottom: item.orderTypeBottom,
+          tailor_phone: tailorPhone,
+          customer_phone: customerPhone,
+          customer_name: name,
+          customer_address: address,
+          customer_image: image,
+          design_type: item.designType,
+          cloth_type: item.clothType,
           color: item.color,
-          clothType: item.clothType,
-          additionalInstructions: item.additionalInstructions,
-          design: {
-            designType: item.designType,
-            measurements: item.measurements.map(m => ({
-              fieldName: m.placeholder, iconName: m.image?.name || '', x: m.x, y: m.y, z: m.z
-            })),
-            garmentFeatures: item.garmentFeatures // already formatted
-          },
-          Status: 'pending',
-          orderAt: formatDateTime(),
-          completeAt: item.completeAt || 0,
-          AmountStatus: { Paid: 0, unPaid: 0 },
-          isRated: false,
-          rating: 0,
+          measurements: item.measurements.map(m => ({
+            fieldName: m.placeholder, iconName: m.image?.name || '', x: m.x, y: m.y, z: m.z
+          })),
+          garment_features: item.garmentFeatures,
+          additional_instructions: item.additionalInstructions,
+          order_type_top: item.orderType,
+          order_type_bottom: item.orderTypeBottom,
+          is_urgent: item.orderType === 'Urgent' ? 1 : 0,
+          amount: 0,
+          paid_advance: 0,
+          amount_status: 'Unpaid',
+          status: 'pending',
+          complete_date: item.orderType === 'Urgent' && item.completeAt ? new Date(item.completeAt).toISOString() : null,
         }));
 
-        // Only add current form if measurements exist
         if (measurementFields.length > 0) {
           pendingItems.push(currentItem);
         }
 
         if (pendingItems.length === 0) {
-          showFeedback('Error', 'No items to place order.', 'error');
+          showFeedback(t('error'), t('noItemsToPlace'), 'error');
           setLoading(false);
           return;
         }
 
-        // Fetch existing to append or create new
-        const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
-        const orderSnap = await getDocSmart(orderRef);
-        const prevOrders = orderSnap.exists() ? (orderSnap.data().orders || []) : [];
-        finalOrders = [...prevOrders, ...pendingItems];
+        for (const order of pendingItems) {
+          await createOrder(order);
+        }
       }
 
-      // 4. Save to PlaceOrders
-      const orderRef = doc(db, 'UsersData', tailorPhone, 'PlaceOrders', customerPhone);
-      await setDoc(orderRef, {
-        name, phone, address, image,
-        orders: finalOrders,
-        orderDate: formatDateTime(),
-      }, { merge: true });
-
       // 5. Save Design Preferences for future usage
-      // We save the design of the current item to the customer's designs collection
-      const designRef = doc(db, 'UsersData', tailorPhone, 'Customers', customerPhone, 'Designs', designTypeName);
-      await setDoc(designRef, currentDesignData, { merge: true });
+      await saveDesign({
+        customer_id: customerId,
+        design_type: designTypeName,
+        measurements: currentDesignData.measurements,
+        garment_features: currentDesignData.garmentFeatures
+      });
 
       // 6. Notify & Exit
-      SendPushNotification(phone, 'Tailor App', isUpdate ? 'Order Updated' : 'Order Placed', { type: 'message' });
-      showFeedback('Success', isUpdate ? 'Order Updated Successfully!' : 'Order Placed Successfully!', 'success');
+      SendPushNotification(phone, t('appName'), isUpdate ? t('updateOrder') : t('orderPlaced'), { type: 'message' });
+      showFeedback(t('success'), isUpdate ? t('success') : t('success'), 'success');
       setTimeout(() => navigation.navigate('Pending'), 1500);
 
     } catch (e) {
       Logger.error('Place Order Error', e);
-      showFeedback('Error', 'Failed to place order.', 'error');
+      showFeedback(t('error'), t('error'), 'error');
     } finally {
       setLoading(false);
     }
@@ -815,7 +774,7 @@ const AddOrder = ({ navigation, route }) => {
             );
           })}
           {group.options.length === 0 && (
-            <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>No options</Text>
+            <Text style={{ color: colors.subText, padding: 10, fontStyle: 'italic' }}>{t('noOptions')}</Text>
           )}
         </ScrollView>
       </View>
@@ -831,10 +790,10 @@ const AddOrder = ({ navigation, route }) => {
 
           {/* CUSTOMER CARD */}
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Customer Details</Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>{t('customerDetails')}</Text>
             <View style={styles.row}>
               <View style={styles.flex1}>
-                <Text style={[styles.label, { color: colors.text }]}>Name</Text>
+                <Text style={[styles.label, { color: colors.text }]}>{t('fullName')}</Text>
                 <TextInput
                   style={[styles.input, { backgroundColor: colors.inputBg, borderColor: errors.name ? colors.danger : colors.border, color: colors.text }]}
                   value={name}

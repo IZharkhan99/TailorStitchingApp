@@ -18,19 +18,9 @@ import {
   LayoutAnimation,
   UIManager
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  addDoc,
-  doc,
-  updateDoc,
-  deleteDoc,
-  query,
-  orderBy,
-  getDocsFromCache,
-  getDocsFromServer,
-} from '@react-native-firebase/firestore';
+import { getExpenses, createExpense, updateExpense, deleteExpense } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
+import { useFocusEffect } from '@react-navigation/native';
 import formatDateTime from '../Components/formateDateTime';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -50,73 +40,13 @@ const Logger = {
   },
 };
 
-// --- Service: Firebase Operations ---
-const ExpenseService = {
-  getDb: () => getFirestore(getApp()),
-
-  getCollectionRef: (phone) => {
-    const db = getFirestore(getApp());
-    return collection(db, 'UsersData', phone, 'ShopExpenses');
-  },
-
-  fetchExpenses: async (phone) => {
-    const colRef = ExpenseService.getCollectionRef(phone);
-    const q = query(colRef, orderBy('date', 'desc')); // Ordered by date
-
-    try {
-      // Offline-first strategy
-      const snapshot = await getDocsFromCache(q);
-      if (snapshot.empty) {
-        Logger.log('Cache empty, fetching from server...');
-        return await getDocsFromServer(q);
-      }
-      return snapshot;
-    } catch (e) {
-      Logger.log('Cache failed, fallback to server');
-      return await getDocsFromServer(q);
-    }
-  },
-
-  add: async (phone, data) => {
-    const colRef = ExpenseService.getCollectionRef(phone);
-    return await addDoc(colRef, data);
-  },
-
-  update: async (phone, id, data) => {
-    const db = ExpenseService.getDb();
-    const docRef = doc(db, 'UsersData', phone, 'ShopExpenses', id);
-    return await updateDoc(docRef, data);
-  },
-
-  delete: async (phone, id) => {
-    const db = ExpenseService.getDb();
-    const docRef = doc(db, 'UsersData', phone, 'ShopExpenses', id);
-    return await deleteDoc(docRef);
-  },
-};
+// --- Service: All operations via dataService ---
 
 const ShopExpenses = () => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
-  // --- Theme Colors (Matched to ReportProblem) ---
-  const colors = useMemo(() => ({
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    warning: '#FF9500',
-    shadow: isDark ? '#000000' : '#8898AA',
-    fab: '#007AFF',
-  }), [isDark]);
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   // --- State ---
   const [expenses, setExpenses] = useState([]);
@@ -139,13 +69,12 @@ const ShopExpenses = () => {
     if (!isRefresh) setLoading(true);
     try {
       const session = await getUserSession();
-      if (!session?.phone) throw new Error('No user session found');
+      if (!session?.phone) return;
 
-      const snapshot = await ExpenseService.fetchExpenses(session.phone);
-      const data = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-
+      const { data } = await getExpenses(session.phone, isRefresh);
+      
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      setExpenses(data);
+      setExpenses(data || []);
     } catch (error) {
       Logger.error('Fetch failed', error);
     } finally {
@@ -154,9 +83,11 @@ const ShopExpenses = () => {
     }
   }, []);
 
-  useEffect(() => {
-    loadExpenses();
-  }, [loadExpenses]);
+  useFocusEffect(
+    useCallback(() => {
+      loadExpenses();
+    }, [])
+  );
 
   // --- Actions ---
   const handleRefresh = () => {
@@ -185,14 +116,14 @@ const ShopExpenses = () => {
     const errors = { type: '', amount: '' };
 
     if (!type.trim()) {
-      errors.type = 'Expense type is required';
+      errors.type = t('Expense type is required');
       isValid = false;
     }
     if (!amount.trim()) {
-      errors.amount = 'Amount is required';
+      errors.amount = t('Amount is required');
       isValid = false;
     } else if (isNaN(amount)) {
-      errors.amount = 'Amount must be a number';
+      errors.amount = t('Amount must be a number');
       isValid = false;
     }
 
@@ -206,6 +137,7 @@ const ShopExpenses = () => {
     try {
       const session = await getUserSession();
       const payload = {
+        tailor_phone: session.phone,
         type: type.trim(),
         amount: amount.trim(),
         description: description.trim(),
@@ -213,9 +145,9 @@ const ShopExpenses = () => {
       };
 
       if (editingId) {
-        await ExpenseService.update(session.phone, editingId, payload);
+        await updateExpense(editingId, payload);
       } else {
-        await ExpenseService.add(session.phone, payload);
+        await createExpense(payload);
       }
 
       setFormVisible(false);
@@ -223,14 +155,14 @@ const ShopExpenses = () => {
       loadExpenses();
     } catch (error) {
       Logger.error('Save failed', error);
-      showAlert('Error', 'Failed to save expense.', 'error');
+      showAlert(t('Error'), t('Failed to save expense.'), 'error');
     }
   };
 
   const handleDeletePress = (item) => {
     showAlert(
-      'Delete Expense',
-      'Are you sure you want to delete this expense? This action cannot be undone.',
+      t('Delete Expense'),
+      t('Are you sure you want to delete this expense? This action cannot be undone.'),
       'confirm',
       () => confirmDelete(item.id)
     );
@@ -238,14 +170,13 @@ const ShopExpenses = () => {
 
   const confirmDelete = async (id) => {
     try {
-      const session = await getUserSession();
-      await ExpenseService.delete(session.phone, id);
+      await deleteExpense(id);
       closeModal();
       loadExpenses();
     } catch (error) {
       Logger.error('Delete failed', error);
       closeModal();
-      setTimeout(() => showAlert('Error', 'Failed to delete expense.', 'error'), 500);
+      setTimeout(() => showAlert(t('Error'), t('Failed to delete expense.'), 'error'), 500);
     }
   };
 
@@ -266,10 +197,10 @@ const ShopExpenses = () => {
   const renderHeader = () => (
     <View style={styles.headerContainer}>
       <Text style={[styles.title, { color: colors.text }]}>
-        Shop Expenses
+        {t('Shop Expenses')}
       </Text>
       <Text style={[styles.subtitle, { color: colors.subText }]}>
-        Track your daily spending and manage your budget efficiently.
+        {t('Track your daily spending and manage your budget efficiently.')}
       </Text>
     </View>
   );
@@ -277,9 +208,9 @@ const ShopExpenses = () => {
   const renderEmptyState = () => (
     <View style={styles.emptyContainer}>
       <Text style={{ fontSize: 50, marginBottom: 10 }}>💸</Text>
-      <Text style={[styles.emptyText, { color: colors.subText }]}>No expenses yet</Text>
+      <Text style={[styles.emptyText, { color: colors.subText }]}>{t('No expenses yet')}</Text>
       <Text style={[styles.emptySubText, { color: colors.subText }]}>
-        Tap the + button to add a new expense.
+        {t('Tap the + button to add a new expense.')}
       </Text>
     </View>
   );
@@ -310,7 +241,7 @@ const ShopExpenses = () => {
             onPress={() => openEditModal(item)}
             activeOpacity={0.6}
           >
-            <Text style={[styles.actionText, { color: colors.primary }]}>Edit</Text>
+            <Text style={[styles.actionText, { color: colors.primary }]}>{t('Edit')}</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -318,7 +249,7 @@ const ShopExpenses = () => {
             onPress={() => handleDeletePress(item)}
             activeOpacity={0.6}
           >
-            <Text style={[styles.actionText, { color: colors.danger }]}>Delete</Text>
+            <Text style={[styles.actionText, { color: colors.danger }]}>{t('Delete')}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -445,7 +376,7 @@ const ShopExpenses = () => {
                 onPress={handleSave}
               >
                 <Text style={styles.primaryButtonText}>
-                  {editingId ? 'Update Expense' : 'Save Expense'}
+                  {editingId ? t('Update Expense') : t('Save Expense')}
                 </Text>
               </TouchableOpacity>
             </ScrollView>
@@ -483,13 +414,13 @@ const ShopExpenses = () => {
                   style={[styles.modalButton, { backgroundColor: colors.inputBg, flex: 1, marginRight: 8 }]}
                   onPress={closeModal}
                 >
-                  <Text style={[styles.modalButtonText, { color: colors.text }]}>Cancel</Text>
+                  <Text style={[styles.modalButtonText, { color: colors.text }]}>{t('Cancel')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.modalButton, { backgroundColor: colors.danger, flex: 1, marginLeft: 8 }]}
                   onPress={modalData.onConfirm}
                 >
-                  <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Delete</Text>
+                  <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('Delete')}</Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -497,7 +428,7 @@ const ShopExpenses = () => {
                 style={[styles.modalButton, { backgroundColor: colors.primary, width: '100%' }]}
                 onPress={closeModal}
               >
-                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>Okay</Text>
+                <Text style={[styles.modalButtonText, { color: '#FFF' }]}>{t('Okay')}</Text>
               </TouchableOpacity>
             )}
           </View>

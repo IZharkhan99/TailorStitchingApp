@@ -14,8 +14,8 @@ import {
   Platform,
   KeyboardAvoidingView
 } from 'react-native';
-import { db } from '../Firebase/FirebaseConfig';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { getChats, getCustomers } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import { useNavigation } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
@@ -28,24 +28,11 @@ const icons = {
 };
 
 export default function ChatListScreen() {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const navigation = useNavigation();
 
-  const colors = {
-    background: isDark ? '#121212' : '#F8F9FA',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A0A0A0' : '#6E7A8A',
-    inputBg: isDark ? '#2C2C2C' : '#F0F2F5',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    primary: '#007AFF',
-    fab: '#007AFF',
-    fabIcon: '#FFFFFF',
-    shadow: isDark ? '#000000' : '#000000',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-  };
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   const [chats, setChats] = useState([]);
   const [customersMap, setCustomersMap] = useState({});
@@ -59,20 +46,7 @@ export default function ChatListScreen() {
   const [modalSearchQuery, setModalSearchQuery] = useState('');
 
   useEffect(() => {
-    let unsubscribeChats = null;
-    let unsubscribeCustomers = null;
-
-    // Track initialization of both listeners to prevent UI flickering
-    let customersLoaded = false;
-    let chatsLoaded = false;
-
-    const checkLoadingStatus = () => {
-      if (customersLoaded && chatsLoaded) {
-        setIsLoading(false);
-      }
-    };
-
-    const initListeners = async () => {
+    const initData = async (forceRefresh = false) => {
       try {
         const userSession = await getUserSession();
         if (!userSession) {
@@ -81,78 +55,26 @@ export default function ChatListScreen() {
         }
         setSession(userSession);
 
-        // 1. Listen to Customers
-        const customersRef = collection(db, 'UsersData', userSession.phone, 'Customers');
-        unsubscribeCustomers = onSnapshot(customersRef, (snapshot) => {
-          const map = {};
-          const list = [];
-          snapshot.docs.forEach((doc) => {
-            const data = doc.data();
-            map[doc.id] = data;
-            list.push({ id: doc.id, ...data });
-          });
-          setCustomersMap(map);
-          setAllCustomers(list);
+        // Fetch Chats
+        const { data: chatList } = await getChats(userSession.phone, forceRefresh);
+        setChats(chatList || []);
 
-          if (!customersLoaded) {
-            customersLoaded = true;
-            checkLoadingStatus();
-          }
-        }, (error) => {
-          console.error('Error listening to customers:', error);
-          // Ensure we don't hang on loading if this fails
-          if (!customersLoaded) {
-            customersLoaded = true;
-            checkLoadingStatus();
-          }
-        });
-
-        // 2. Listen to Chats
-        const chatsRef = collection(db, 'Chats');
-        const q = query(
-          chatsRef,
-          where('users', 'array-contains', userSession.phone)
-        );
-
-        unsubscribeChats = onSnapshot(q, (snapshot) => {
-          const chatList = snapshot.docs.map(doc => ({
-            id: doc.id,
-            ...doc.data()
-          }));
-
-          // Sort by timestamp descending
-          chatList.sort((a, b) => {
-            const timeA = a.lastTimestamp?.seconds || 0;
-            const timeB = b.lastTimestamp?.seconds || 0;
-            return timeB - timeA;
-          });
-
-          setChats(chatList);
-
-          if (!chatsLoaded) {
-            chatsLoaded = true;
-            checkLoadingStatus();
-          }
-        }, (error) => {
-          console.error('Error listening to chats:', error);
-          if (!chatsLoaded) {
-            chatsLoaded = true;
-            checkLoadingStatus();
-          }
-        });
+        // Fetch Customers (for starting new chats)
+        const { data: customerList } = await getCustomers(userSession.phone);
+        setAllCustomers(customerList || []);
+        
+        const map = {};
+        customerList.forEach(c => map[c.customer_phone] = c);
+        setCustomersMap(map);
 
       } catch (error) {
-        console.error('Error initializing listeners:', error);
+        console.error('Error initializing chat list:', error);
+      } finally {
         setIsLoading(false);
       }
     };
 
-    initListeners();
-
-    return () => {
-      if (unsubscribeChats) unsubscribeChats();
-      if (unsubscribeCustomers) unsubscribeCustomers();
-    };
+    initData();
   }, []);
 
   const openChat = (customerPhone, customerDataFromChat = {}) => {
@@ -175,20 +97,17 @@ export default function ChatListScreen() {
 
   const formatSmartTime = (timestamp) => {
     if (!timestamp) return '';
-    const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+    const date = new Date(timestamp);
     const now = new Date();
     const diff = now - date;
     const oneDay = 24 * 60 * 60 * 1000;
 
-    // If today
     if (diff < oneDay && now.getDate() === date.getDate()) {
       return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
-    // If yesterday
     if (diff < 2 * oneDay && now.getDate() !== date.getDate()) {
-      return 'Yesterday';
+      return t('Yesterday');
     }
-    // Older
     return date.toLocaleDateString();
   };
 
@@ -232,7 +151,7 @@ export default function ChatListScreen() {
             </Text>
           </View>
           <Text style={[styles.lastMessage, { color: colors.subText }]} numberOfLines={1}>
-            {item.lastMessage || "No messages yet"}
+            {item.last_message || t("No messages yet")}
           </Text>
         </View>
       </TouchableOpacity>
@@ -253,7 +172,7 @@ export default function ChatListScreen() {
 
       {/* Main Header */}
       <View style={styles.headerContainer}>
-        <Text style={[styles.headerTitle, { color: colors.text }]}>Messages</Text>
+        <Text style={[styles.headerTitle, { color: colors.text }]}>{t('Messages')}</Text>
       </View>
 
       {/* Main Search Bar */}
@@ -262,7 +181,7 @@ export default function ChatListScreen() {
           <Image source={icons.search} style={[styles.searchIcon, { tintColor: colors.subText }]} />
           <TextInput
             style={[styles.searchInput, { color: colors.text }]}
-            placeholder="Search conversations..."
+            placeholder={t("Search conversations...")}
             placeholderTextColor={colors.placeholder}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -293,7 +212,7 @@ export default function ChatListScreen() {
                 style={{ width: 50, height: 50, tintColor: colors.border, marginBottom: 10, opacity: 0.5 }}
               />
               <Text style={{ color: colors.subText, fontSize: 16 }}>
-                {searchQuery ? 'No conversations found' : 'No recent conversations'}
+                {searchQuery ? t('No conversations found') : t('No recent conversations')}
               </Text>
             </View>
           }
@@ -332,7 +251,7 @@ export default function ChatListScreen() {
             <View style={styles.dragIndicator} />
 
             <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>New Chat</Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>{t('New Chat')}</Text>
               <TouchableOpacity
                 onPress={() => setModalVisible(false)}
                 style={styles.closeButton}
@@ -345,7 +264,7 @@ export default function ChatListScreen() {
               <Image source={icons.search} style={[styles.searchIcon, { tintColor: colors.subText }]} />
               <TextInput
                 style={[styles.searchInput, { color: colors.text }]}
-                placeholder="Search customers..."
+                placeholder={t("Search customers...")}
                 placeholderTextColor={colors.placeholder}
                 value={modalSearchQuery}
                 onChangeText={setModalSearchQuery}
@@ -374,7 +293,7 @@ export default function ChatListScreen() {
               showsVerticalScrollIndicator={false}
               ListEmptyComponent={
                 <View style={styles.centerEmpty}>
-                  <Text style={{ color: colors.subText }}>No customers found.</Text>
+                  <Text style={{ color: colors.subText }}>{t('No customers found.')}</Text>
                 </View>
               }
             />

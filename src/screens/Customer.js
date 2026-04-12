@@ -17,29 +17,15 @@ import {
   Platform,
   RefreshControl
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  collection,
-  doc,
-  deleteDoc,
-  onSnapshot,
-  writeBatch,
-  getDocs,
-  query,
-  orderBy,
-  setDoc,
-  getDocFromCache,
-  getDocFromServer,
-  getDocsFromCache,
-  getDocsFromServer,
-} from '@react-native-firebase/firestore';
+import { getCustomers, createCustomer, updateCustomer, deleteCustomer, getDesigns, saveDesign, getTemplates, getProfile } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { getUserSession } from '../Components/getUserSession';
 import { useTheme } from '../ContextAPI/ThemeProvider';
 import ImageViewerModal from '../Components/ImageViewerModal';
 import normalizePhone from '../Components/normalizePhone';
 import AppIcons from '../Components/AppIcons';
 import uploadImageToSupabase from '../Supabase/uploadImageToSupabase';
+import * as FeatureGate from '../Services/featureGate';
 
 const { width } = Dimensions.get('window');
 
@@ -112,28 +98,11 @@ const FeedbackModal = ({ visible, title, message, type, onClose, colors }) => {
   );
 };
 
-// --- ADD/EDIT CUSTOMER FORM COMPONENT ---
 const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors: themeColors, isDark } = useTheme();
+  const { t } = useLanguage();
 
-  // --- THEME COLORS ---
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    highlight: isDark ? '#1A2A3A' : '#E0F7FF',
-    overlay: 'rgba(0,0,0,0.6)',
-  };
+  const colors = themeColors;
 
   // --- STATE ---
   const [loading, setLoading] = useState(false);
@@ -169,23 +138,6 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
   // Refs for measurement inputs to handle auto-focus
   const inputRefs = useRef({});
 
-  // --- HELPERS: DATA FETCHING ---
-  const getDocSmart = async (docRef) => {
-    try {
-      return await getDocFromCache(docRef);
-    } catch (e) {
-      Logger.info('Cache miss, fetching from server', docRef.path);
-      return await getDocFromServer(docRef);
-    }
-  };
-
-  const getDocsSmart = async (queryRef) => {
-    try {
-      return await getDocsFromCache(queryRef);
-    } catch (e) {
-      return await getDocsFromServer(queryRef);
-    }
-  };
 
   // --- INITIALIZATION ---
   useEffect(() => {
@@ -206,15 +158,10 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
       const uniquePhone = session?.phone;
       if (!uniquePhone) return;
 
-      const app = getApp();
-      const db = getFirestore(app);
-      const docRef = doc(db, 'UsersData', uniquePhone);
-      const docSnap = await getDocSmart(docRef);
-
-      if (docSnap.exists()) {
-        const data = docSnap.data()?.TemplatesData || {};
-        setupMeasurements(data.measurements || []);
-        setupGarmentFeatures(data.garmentFeatures || []);
+      const { data } = await getTemplates(uniquePhone);
+      if (data && data.length > 0) {
+        setupMeasurements(data[0].measurements || []);
+        setupGarmentFeatures(data[0].garment_features || []);
       }
     } catch (e) {
       Logger.error('Load Template Error', e);
@@ -230,19 +177,18 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
       setName(c.name);
       setPhone(normalizePhone(c.phone));
       setAddress(c.address);
-      setImage(c.image);
-      setClothType(c.clothType);
-      setClothColor(c.color);
-      setStep3Description(c.additionalInstructions);
-      setDesignTypeName(c.designs?.[0]?.designType || 'Design Type');
-
-      const selectedDesign = c.designs?.[0];
-      if (selectedDesign) {
-        setupMeasurements(selectedDesign.measurements, true);
-        setupGarmentFeatures(selectedDesign.garmentFeatures, true);
+      setImage(c.image || c.image_url || '');
+      setClothType(c.clothType || '');
+      setClothColor(c.color || '');
+      setStep3Description(c.additionalInstructions || '');
+      
+      const { data: designs } = await getDesigns(c.id);
+      if (designs && designs.length > 0) {
+        setDesignTypeName(designs[0].design_type || 'Design Type');
+        setupMeasurements(designs[0].measurements || [], true);
+        setupGarmentFeatures(designs[0].garment_features || [], true);
       } else {
         Logger.info('No design found for customer');
-        // Fallback to default template if no design exists
         await loadDefaultTemplate();
       }
     } catch (e) {
@@ -306,7 +252,6 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
   };
 
   const handleAddOrUpdate = async () => {
-    // Validation
     const newErrors = {};
     if (!name.trim()) newErrors.name = 'Name is required';
     if (!phone.trim()) newErrors.phone = 'Phone is required';
@@ -321,11 +266,24 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
       const tailorPhone = session?.phone;
       if (!tailorPhone) throw new Error('No Session');
 
-      const formattedPhone = normalizePhone(phone);
-      const app = getApp();
-      const db = getFirestore(app);
+      // 1. Feature Gate Check (Only for new customers)
+      if (!isEdit) {
+        const profile = await getProfile(tailorPhone);
+        const { data: currentCustomers } = await getCustomers(tailorPhone);
+        
+        if (!FeatureGate.canAddCustomer(profile, currentCustomers.length)) {
+          showFeedback(
+            t('upgradeRequired'),
+            t('customerLimitReachedDesc', { limit: FeatureGate.LIMITS.FREE_CUSTOMERS }),
+            'error'
+          );
+          setLoading(false);
+          return;
+        }
+      }
 
-      // Measurements Payload
+      const formattedPhone = normalizePhone(phone);
+
       const measurementRows = measurementFields.map(row => ({
         fieldName: row.placeholder,
         iconName: row.image?.name || '',
@@ -334,7 +292,6 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
         z: row.z || '',
       }));
 
-      // Garment Features Payload
       const sectionOptions = {};
       let currentSection = null;
       step2Items.forEach(item => {
@@ -356,16 +313,36 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
         } : null;
       }).filter(Boolean);
 
-      const customerData = { name, phone: formattedPhone, address, image };
-      const designData = { measurements: measurementRows, garmentFeatures };
+      const customerData = { 
+        tailor_phone: tailorPhone,
+        name, 
+        phone: formattedPhone, 
+        address, 
+        image_url: image
+      };
 
-      // 1. Save Customer Profile
-      const customerRef = doc(db, 'UsersData', tailorPhone, 'Customers', formattedPhone);
-      await setDoc(customerRef, customerData, { merge: true });
+      let customerId = editId;
 
-      // 2. Save Design
-      const designRef = doc(db, 'UsersData', tailorPhone, 'Customers', formattedPhone, 'Designs', designTypeName);
-      await setDoc(designRef, designData, { merge: true });
+      if (isEdit && customerId) {
+        await updateCustomer(customerId, customerData);
+      } else {
+        const { data: existingCustomers } = await getCustomers(tailorPhone);
+        const exists = existingCustomers.find(c => c.phone === formattedPhone);
+        if (exists) {
+          customerId = exists.id;
+          await updateCustomer(customerId, customerData);
+        } else {
+          const res = await createCustomer(customerData);
+          customerId = res.id;
+        }
+      }
+
+      await saveDesign({
+        customer_id: customerId,
+        design_type: designTypeName,
+        measurements: measurementRows,
+        garment_features: garmentFeatures
+      });
 
       showFeedback('Success', 'Customer data saved successfully!', 'success');
       setTimeout(() => onBack(), 1500);
@@ -383,12 +360,9 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
       setLoading(true);
       const session = await getUserSession();
       const uniquePhone = session?.phone;
-      const app = getApp();
-      const db = getFirestore(app);
-      const templatesRef = collection(db, 'UsersData', uniquePhone, 'TemplatesData');
-      const snapshot = await getDocsSmart(templatesRef);
+      const { data } = await getTemplates(uniquePhone);
 
-      const templates = snapshot.docs.map(d => ({ name: d.id, ...d.data() }));
+      const templates = (data || []).map(d => ({ name: d.name || d.design_type || 'Template', ...d }));
       setDesignTypeData(templates);
       setMeasurementDesign(true);
     } catch (e) {
@@ -406,32 +380,30 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
 
       const session = await getUserSession();
       const tailorPhone = session?.phone;
-      const app = getApp();
-      const db = getFirestore(app);
 
       let dataToLoad = null;
       let isExistingData = false;
 
-      // Only attempt to fetch existing customer design if a phone number is provided
       if (phone && phone.trim()) {
         try {
           const formattedPhone = normalizePhone(phone);
-          // Check Customer's existing design
-          const designRef = doc(db, 'UsersData', tailorPhone, 'Customers', formattedPhone, 'Designs', designName);
-          const designSnap = await getDocSmart(designRef);
+          const { data: existingCustomers } = await getCustomers(tailorPhone);
+          const customerMatch = existingCustomers.find(c => c.phone === formattedPhone);
 
-          if (designSnap.exists()) {
-            dataToLoad = designSnap.data();
-            isExistingData = true;
+          if (customerMatch) {
+            const { data: designs } = await getDesigns(customerMatch.id);
+            const designMatch = designs.find(d => d.design_type === designName);
+            if (designMatch) {
+              dataToLoad = designMatch;
+              isExistingData = true;
+            }
           }
         } catch (err) {
-          // Fallback if phone normalization fails or other error occurs, use template instead
           Logger.info('Skipping server fetch for existing design', err);
         }
       }
 
       if (!dataToLoad) {
-        // Fallback to Template
         const foundTemplate = designTypeData.find(t => t.name === designName);
         if (foundTemplate) dataToLoad = foundTemplate;
       }
@@ -439,7 +411,7 @@ const AddCustomerView = ({ onBack, initialCustomer, navigation, isModal }) => {
       if (dataToLoad) {
         setDesignTypeName(designName);
         setupMeasurements(dataToLoad.measurements || [], isExistingData);
-        setupGarmentFeatures(dataToLoad.garmentFeatures || [], isExistingData);
+        setupGarmentFeatures(dataToLoad.garment_features || dataToLoad.garmentFeatures || [], isExistingData);
       } else {
         showFeedback('Not Found', 'Design template not found.', 'error');
       }
@@ -780,58 +752,42 @@ const Customer = ({ navigation }) => {
     setRefreshKey(prev => prev + 1);
   }, []);
 
-  // --- REAL-TIME DATA SYNC ---
+  const fetchCustomers = async (isRefresh = false) => {
+    try {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+
+      const session = await getUserSession();
+      const uniquePhone = session?.phone;
+      if (!uniquePhone) return;
+
+      const { data } = await getCustomers(uniquePhone, isRefresh);
+      
+      const mapped = (data || []).map(c => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone,
+        address: c.address,
+        image: c.image_url,
+        designs: []
+      }));
+
+      mapped.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+      setAllCustomers(mapped);
+      if (!search.trim()) {
+        setFilteredCustomers(mapped);
+      }
+    } catch (error) {
+      console.error('Error fetching customers:', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
   useEffect(() => {
-    let unsubscribe;
-
-    const setupListener = async () => {
-      try {
-        const session = await getUserSession();
-        const uniquePhone = session?.phone;
-        if (!uniquePhone) {
-          setLoading(false);
-          setRefreshing(false);
-          return;
-        }
-
-        const app = getApp();
-        const db = getFirestore(app);
-        const customersRef = collection(db, 'UsersData', uniquePhone, 'Customers');
-        const q = query(customersRef, orderBy('name', 'asc'));
-
-        unsubscribe = onSnapshot(q, (snapshot) => {
-          const customerList = snapshot.docs.map(docSnapshot => ({
-            id: docSnapshot.id,
-            ...docSnapshot.data(),
-            designs: [],
-          }));
-
-          setAllCustomers(customerList);
-          if (!search.trim()) {
-            setFilteredCustomers(customerList);
-          }
-          setLoading(false);
-          setRefreshing(false);
-        }, (error) => {
-          console.error('Snapshot Listener Error:', error);
-          setLoading(false);
-          setRefreshing(false);
-        });
-
-      } catch (error) {
-        console.error('Error setting up listener:', error);
-        setLoading(false);
-        setRefreshing(false);
-      }
-    };
-
-    setupListener();
-
-    return () => {
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
+    fetchCustomers(refreshKey > 0);
   }, [refreshKey]);
 
   // --- SEARCH FILTER ---
@@ -850,26 +806,21 @@ const Customer = ({ navigation }) => {
 
   // --- ON-DEMAND DATA FETCHING ---
   const handleOpenCustomerDetails = async (customer) => {
-    console.log("------------------------- Customer Profile Rendering -------------------------")
     setSelectedCustomer(customer);
 
     try {
-      const session = await getUserSession();
-      const uniquePhone = session?.phone;
-      const app = getApp();
-      const db = getFirestore(app);
-
-      const designsRef = collection(db, 'UsersData', uniquePhone, 'Customers', customer.id, 'Designs');
-      const designSnap = await getDocs(designsRef);
-
-      const designs = designSnap.docs.map(d => ({
-        designType: d.id,
-        ...d.data(),
+      const { data: designs } = await getDesigns(customer.id);
+      
+      const mappedDesigns = (designs || []).map(d => ({
+        designType: d.design_type,
+        measurements: d.measurements,
+        garmentFeatures: d.garment_features,
+        ...d,
       }));
 
       setSelectedCustomer(prev => ({
         ...prev,
-        designs: designs
+        designs: mappedDesigns
       }));
 
     } catch (error) {
@@ -877,41 +828,16 @@ const Customer = ({ navigation }) => {
     }
   };
 
-  // --- ATOMIC BATCH DELETE ---
+  // --- DELETE CUSTOMER ---
   const confirmDelete = async () => {
     if (!deleteTarget) return;
 
     try {
       const customerId = deleteTarget.id;
-      const customerPhone = deleteTarget.phone;
-      const session = await getUserSession();
-      const uniquePhone = session?.phone;
-      const app = getApp();
-      const db = getFirestore(app);
-      const batch = writeBatch(db);
-
-      const customerDocRef = doc(db, 'UsersData', uniquePhone, 'Customers', customerId);
-
-      const subCollections = ['Designs'];
-      for (const subColName of subCollections) {
-        const subColRef = collection(db, 'UsersData', uniquePhone, 'Customers', customerId, subColName);
-        const subDocsSnap = await getDocs(subColRef);
-
-        subDocsSnap.docs.forEach((d) => {
-          batch.delete(d.ref);
-        });
-      }
-
-      batch.delete(customerDocRef);
-
-      if (customerPhone) {
-        const placeOrderDocRef = doc(db, 'UsersData', uniquePhone, 'PlaceOrders', customerPhone);
-        batch.delete(placeOrderDocRef);
-      }
-
-      await batch.commit();
+      await deleteCustomer(customerId);
 
       setDeleteTarget(null);
+      fetchCustomers(true);
     } catch (error) {
       console.error('Error deleting customer:', error);
       alert('Failed to delete customer. Please try again.');

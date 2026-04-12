@@ -1,7 +1,7 @@
 import React, { createContext, useState, useEffect, useRef } from 'react';
 import Geolocation from '@react-native-community/geolocation';
 import { Platform, PermissionsAndroid } from 'react-native';
-import firestore from '@react-native-firebase/firestore';
+import { supabase } from '../Supabase/supabaseClient';
 import { getUserSession } from '../Components/getUserSession';
 import formatDateTime from '../Components/formateDateTime';
 
@@ -36,24 +36,24 @@ export const LocationProvider = ({ children }) => {
     return true; // iOS handled via Info.plist and user prompt
   };
 
-  const saveLocationToFirestore = async pos => {
+  const saveLocationToSupabase = async pos => {
     try {
       if (!pos) return;
       const user = await getUserSession();
       if (!user?.phone) return;
-      const docRef = firestore().collection('UsersData').doc(user.phone);
-      await docRef.set(
-        {
-          Location: {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            timestamp: formatDateTime(pos.timestamp),
-          },
-        },
-        { merge: true }
-      );
+      
+      const locationData = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        timestamp: formatDateTime(pos.timestamp),
+      };
+
+      await supabase
+        .from('profiles')
+        .update({ location: locationData })
+        .eq('phone', user.phone);
     } catch (e) {
-      console.warn('saveLocationToFirestore error', e);
+      console.warn('saveLocationToSupabase error', e);
     }
   };
 
@@ -71,7 +71,7 @@ export const LocationProvider = ({ children }) => {
           timestamp: pos.timestamp,
         };
         setLocation(payload);
-        saveLocationToFirestore(pos);
+        saveLocationToSupabase(pos);
         setLocationReady(true);
       },
       err => {
@@ -98,7 +98,7 @@ export const LocationProvider = ({ children }) => {
           timestamp: pos.timestamp,
         };
         setLocation(payload);
-        saveLocationToFirestore(pos);
+        saveLocationToSupabase(pos);
       },
       err => console.warn('watchPosition error', err),
       { enableHighAccuracy: true, distanceFilter: 10, interval: 10000, fastestInterval: 5000 }

@@ -16,8 +16,8 @@ import {
   Animated,
 } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { doc, getDocFromCache, getDocFromServer } from 'firebase/firestore';
-import { db } from '../Firebase/FirebaseConfig';
+import { checkUserExists } from '../Services/authService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 
 import normalizePhone from '../Components/normalizePhone';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -97,22 +97,8 @@ const CustomInput = ({ label, value, onChangeText, error, placeholder, secureTex
 
 // --- Main Component ---
 const ForgotPassword = ({ navigation }) => {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
-
-  // Theme Colors Memoized
-  const colors = useMemo(() => ({
-    background: isDark ? '#121212' : '#f8fcff',
-    card: isDark ? '#1E1E1E' : '#ffffff',
-    text: isDark ? '#ffffff' : '#222222',
-    subText: isDark ? '#bbbbbb' : '#777777',
-    modalBg: isDark ? '#252525' : '#ffffff',
-    inputBg: isDark ? '#2C2C2C' : '#ffffff',
-    placeholder: isDark ? '#888888' : '#999999',
-    border: isDark ? '#333333' : '#e0e0e0',
-    primary: '#1e90ff',
-    error: '#ff4d4d',
-  }), [isDark]);
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
   // State Management
   const [state, setState] = useState({
@@ -132,24 +118,7 @@ const ForgotPassword = ({ navigation }) => {
   const updateState = (key, value) => setState(prev => ({ ...prev, [key]: value }));
   const showAlert = (title, message, type = 'error') => setModal({ visible: true, title, message, type });
 
-  // Helper: Offline First Fetch
-  const fetchUserDocument = async (formattedPhone) => {
-    const userDocRef = doc(db, 'UsersData', formattedPhone);
-    try {
-      Logger.info('Attempting fetch from cache...');
-      const docSnap = await getDocFromCache(userDocRef);
-      if (docSnap.exists()) return docSnap;
-    } catch (e) {
-      Logger.info('Cache miss, switching to server...');
-    }
 
-    try {
-      return await getDocFromServer(userDocRef);
-    } catch (e) {
-      Logger.error('Server fetch failed', e);
-      throw e;
-    }
-  };
 
   // Handler: Verify Phone Number
   const handleNext = async () => {
@@ -164,10 +133,10 @@ const ForgotPassword = ({ navigation }) => {
     const formattedPhone = normalizePhone(state.phoneNumber);
 
     try {
-      const userSnap = await fetchUserDocument(formattedPhone);
+      const user = await checkUserExists(formattedPhone);
 
-      if (userSnap.exists()) {
-        updateState('userData', userSnap.data());
+      if (user) {
+        updateState('userData', user);
         updateState('step', Steps.NEW_PASSWORD);
       } else {
         showAlert('User Not Found', 'This phone number is not registered.');
@@ -236,7 +205,7 @@ const ForgotPassword = ({ navigation }) => {
               resizeMode="contain"
             />
             <Text style={[styles.title, { color: colors.text }]}>
-              {state.step === Steps.NEW_PASSWORD ? 'Reset Password' : 'Forgot Password'}
+              {state.step === Steps.NEW_PASSWORD ? 'Reset Password' : t('forgotPassword')}
             </Text>
             <Text style={[styles.subtitle, { color: colors.subText }]}>
               {state.step === Steps.NEW_PASSWORD
@@ -248,7 +217,7 @@ const ForgotPassword = ({ navigation }) => {
           <View style={styles.formContainer}>
             {state.step === Steps.PHONE_INPUT && (
               <CustomInput
-                label="Phone Number"
+                label={t('phoneNumber')}
                 placeholder="Enter your phone number"
                 value={state.phoneNumber}
                 onChangeText={(text) => {
@@ -307,7 +276,7 @@ const ForgotPassword = ({ navigation }) => {
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text style={styles.buttonText}>
-                  {state.step === Steps.PHONE_INPUT ? 'Next' : 'Change Password'}
+                  {state.step === Steps.PHONE_INPUT ? t('next') : t('update')}
                 </Text>
               )}
             </TouchableOpacity>

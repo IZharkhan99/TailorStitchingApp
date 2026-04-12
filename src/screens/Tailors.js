@@ -18,19 +18,16 @@ import {
   Platform,
   RefreshControl,
 } from 'react-native';
-import {
-  collection,
-  getDocs,
-  query,
-  where,
-  doc,
-  getDoc,
-  getDocsFromCache,
-  getDocsFromServer,
-  serverTimestamp,
-  addDoc,
-} from 'firebase/firestore';
-import { db } from '../Firebase/FirebaseConfig';
+import { 
+  getTailors, 
+  getTailorRelationship, 
+  getFabrics, 
+  getCosts, 
+  getTemplates, 
+  placeOrder,
+  getProfile
+} from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { getUserSession } from '../Components/getUserSession';
 import normalizePhone from '../Components/normalizePhone';
@@ -107,30 +104,12 @@ const fetchDocSmart = async (docRef) => {
 };
 
 export default function TailorsScreen() {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
   const navigation = useNavigation();
 
   // Unified Theme Palette
-  const colors = {
-    background: isDark ? '#121212' : '#F2F6F9',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#1A1A1A',
-    subText: isDark ? '#A1A1A1' : '#6E7A8A',
-    highlightCard: isDark ? '#252525' : '#E8F4FF',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    inputBg: isDark ? '#2C2C2C' : '#F9FAFB',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    divider: isDark ? '#333333' : '#F0F0F0',
-    primary: '#007AFF',
-    danger: '#FF3B30',
-    success: '#34C759',
-    shadow: isDark ? '#000000' : '#8898AA',
-    measurementBoxBg: isDark ? '#252525' : '#F8F9FA',
-    toggleInactive: isDark ? '#333333' : '#E0E0E0',
-    toggleActiveText: '#FFFFFF',
-  };
+  // Unified Color Palette removed as it is now in useTheme() hook
 
   // --- Data State ---
   const [tailors, setTailors] = useState([]);
@@ -223,44 +202,13 @@ export default function TailorsScreen() {
 
   const fetchTailorsAndMatchCustomer = async (userPhone, isRefresh = false) => {
     try {
-      const usersCollectionRef = collection(db, 'UsersData');
-      // Fetch all potential tailors
-      const querySnapshot = await fetchDocsSmart(usersCollectionRef, isRefresh);
-
-      const tailorsDocs = querySnapshot.docs.filter(doc => doc.data().Role === 'Tailor');
-
-      let firstMatchingDesigns = [];
-      let firstMatchingCustomer = null;
-
+      const { data: tailorsData } = await getTailors(isRefresh);
+      
       const tailorsWithMatch = await Promise.all(
-        tailorsDocs.map(async (docSnap) => {
-          const tailorData = { id: docSnap.id, ...docSnap.data() };
-
-          // Check sub-collection for connection
-          const customersRef = collection(db, 'UsersData', tailorData.id, 'Customers');
-          const customerQuery = query(customersRef, where('phone', '==', userPhone));
-
-          // Use smart fetch for sub-collection
-          const customerSnapshot = await fetchDocsSmart(customerQuery, isRefresh);
-          const hasCustomerMatch = !customerSnapshot.empty;
-
-          if (hasCustomerMatch && !firstMatchingCustomer) {
-            const customerDoc = customerSnapshot.docs[0];
-            const rootUserSnap = await fetchDocSmart(doc(db, 'UsersData', userPhone));
-
-            firstMatchingCustomer = {
-              id: customerDoc.id,
-              ...customerDoc.data(),
-              ...(rootUserSnap.exists() ? rootUserSnap.data() : {}),
-            };
-
-            // Fetch designs for the first connected tailor
-            const designsRef = collection(db, 'UsersData', tailorData.id, 'Customers', customerDoc.id, 'Designs');
-            const designSnap = await fetchDocsSmart(designsRef, isRefresh);
-            firstMatchingDesigns = designSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-          }
-
-          return { ...tailorData, hasCustomerMatch };
+        tailorsData.map(async (tailor) => {
+          const relationship = await getTailorRelationship(userPhone, tailor.phone);
+          const hasCustomerMatch = !!relationship;
+          return { ...tailor, hasCustomerMatch, id: tailor.phone, Name: tailor.name, Phone: tailor.phone, Image: tailor.image_url, Address: tailor.address };
         })
       );
 
@@ -270,12 +218,26 @@ export default function TailorsScreen() {
 
       setTailors(sortedTailors);
       setFilteredTailors(sortedTailors);
-      if (firstMatchingDesigns.length > 0) setDesigns(firstMatchingDesigns);
-      if (firstMatchingCustomer) setCustomer(firstMatchingCustomer);
+
+      // Match first connected tailor's data if needed for initial UI
+      const firstConnected = sortedTailors.find(t => t.hasCustomerMatch);
+      if (firstConnected) {
+        const relData = await getTailorRelationship(userPhone, firstConnected.phone);
+        setCustomer({ 
+          id: relData.id, 
+          ...relData, 
+          Name: relData.name, 
+          phone: relData.customer_phone, 
+          address: relData.address 
+        });
+
+        const { data: designsData } = await getTemplates(firstConnected.phone, isRefresh);
+        setDesigns(designsData.map(d => ({ ...d, id: d.design_type })));
+      }
 
     } catch (error) {
       console.error('Error matching tailors:', error);
-      Alert.alert('Network Error', 'Could not load tailors. Please check your connection.');
+      Alert.alert(t('Network Error'), t('Could not load tailors. Please check your connection.'));
     } finally {
       if (isRefresh) setRefreshing(false);
       else setLoading(false);
@@ -289,19 +251,14 @@ export default function TailorsScreen() {
 
   const fetchTailorSpecifics = async (tailor) => {
     try {
-      // 1. Fetch Fabrics
-      const fabricsRef = collection(db, 'UsersData', tailor.id, 'Fabrices');
-      const fabricsSnap = await fetchDocsSmart(fabricsRef);
-      setFabrics(fabricsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const { data: fabricsData } = await getFabrics(tailor.phone);
+      setFabrics(fabricsData);
 
-      // 2. Fetch Cost List
-      const costRef = collection(db, 'UsersData', tailor.id, 'CostList');
-      const costSnap = await fetchDocsSmart(costRef);
-      const costs = costSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setCostList(costs);
+      const { data: costsData } = await getCosts(tailor.phone);
+      setCostList(costsData);
 
-      if (costs.length > 0 && !orderTypeBottom) {
-        setOrderTypeBottom(costs[0].type);
+      if (costsData.length > 0 && !orderTypeBottom) {
+        setOrderTypeBottom(costsData[0].type);
       }
     } catch (error) {
       console.error('Error fetching details:', error);
@@ -346,11 +303,11 @@ export default function TailorsScreen() {
 
   const validateOrder = () => {
     if (!selectedDesign) {
-      Alert.alert('Error', 'No design selected.');
+      Alert.alert(t('Error'), t('No design selected.'));
       return false;
     }
     if (!selectedFabric && (!clothType.trim() || !clothColor.trim())) {
-      Alert.alert('Missing Info', 'Please select a fabric OR enter cloth type and color manually.');
+      Alert.alert(t('Missing Info'), t('Please select a fabric OR enter cloth type and color manually.'));
       return false;
     }
     return true;
@@ -363,13 +320,12 @@ export default function TailorsScreen() {
   const handlePlaceOrder = async () => {
     if (!validateOrder()) return;
 
-    const uniqueID = generateUniqueId();
-
     const orderData = {
-      id: customer?.id,
-      name: customer?.Name,
-      phone: customer?.phone,
-      address: customer?.address || '',
+      tailor_phone: selectedTailor.phone,
+      customer_phone: customer?.phone,
+      customer_name: customer?.Name,
+      customer_image: customer?.customer_image,
+      customer_address: customer?.address || '',
       measurements: selectedDesign?.measurements || [],
       garmentFeatures: updatedGarmentFeatures.map(f => ({
         section: f.section,
@@ -378,49 +334,22 @@ export default function TailorsScreen() {
       clothType: selectedFabric ? selectedFabric.type : clothType,
       clothColor: selectedFabric ? selectedFabric.color : clothColor,
       fabricId: selectedFabric ? selectedFabric.id : null,
-      fabricImage: selectedFabric?.images || null,
+      fabricImage: selectedFabric?.images?.[0] || null,
       additionalInstructions: step3Description,
       orderTypeTop,
       orderTypeBottom,
       designType: selectedDesign.id,
-      uniqueId: uniqueID,
-      createdAt: serverTimestamp(),
-      status: 'Pending'
+      orderDate: new Date().toISOString(),
     };
 
-
     try {
-      // 2. Save Notification to Firestore
-      await addDoc(
-        collection(db, 'UsersData', selectedTailor.Phone, 'Notifications'),
-        {
-          title: 'New Order 👔',
-          body: 'You have received a new order',
-          type: 'order',
-          data: {
-            orderId: uniqueID,
-            customerPhone: customer?.phone,
-            orderDetails: orderData, // Saved full order data here
-          },
-          read: false,
-          status: 'pending',
-          createdAt: serverTimestamp(),
-        }
-      );
-
-      // 3. Send Push Notification
-      await SendPushNotification(
-        selectedTailor.Phone,
-        "Tailor Stitching App 👔",
-        "You have a new order!",
-        { type: "order", orderDetails: JSON.stringify(orderData) }
-      );
-
+      await placeOrder(orderData);
+      
       setShowOrderModal(false);
-      Alert.alert("Success", "Your order has been placed successfully!");
+      Alert.alert(t("Success"), t("Your order has been placed successfully!"));
       setSelectedFabric(null);
     } catch (e) {
-      Alert.alert("Error", "Failed to place order. Try again.");
+      Alert.alert(t("Error"), t("Failed to place order. Try again."));
       console.error(e);
     }
   };

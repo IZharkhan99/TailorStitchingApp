@@ -15,15 +15,8 @@ import {
   SafeAreaView,
   StatusBar
 } from 'react-native';
-import { getApp } from '@react-native-firebase/app';
-import {
-  getFirestore,
-  doc,
-  updateDoc,
-  getDocFromCache,
-  getDocFromServer,
-  getDoc
-} from '@react-native-firebase/firestore';
+import { getProfile, updateProfile } from '../Services/dataService';
+import { useLanguage } from '../ContextAPI/LanguageProvider';
 import { getUserSession } from '../Components/getUserSession';
 import uploadImageToSupabase from '../Supabase/uploadImageToSupabase';
 import { useTheme } from '../ContextAPI/ThemeProvider';
@@ -31,27 +24,8 @@ import { useTheme } from '../ContextAPI/ThemeProvider';
 const { width } = Dimensions.get('window');
 
 export default function EditProfile({ navigation }) {
-  const { theme } = useTheme();
-  const isDark = theme === 'dark';
-
-  // Unified Color Palette based on Reference
-  const colors = useMemo(() => ({
-    background: isDark ? '#121212' : '#F8F9FA',
-    card: isDark ? '#1E1E1E' : '#FFFFFF',
-    text: isDark ? '#FFFFFF' : '#111827',
-    subText: isDark ? '#A1A1A1' : '#6B7280',
-    inputBg: isDark ? '#2C2C2C' : '#FFFFFF',
-    placeholder: isDark ? '#666666' : '#9CA3AF',
-    border: isDark ? '#333333' : '#E5E7EB',
-    primary: '#007AFF', // Professional Blue
-    primaryLight: isDark ? 'rgba(0, 122, 255, 0.2)' : 'rgba(0, 122, 255, 0.1)',
-    danger: '#FF3B30',
-    success: '#34C759',
-    modalBg: isDark ? '#1E1E1E' : '#FFFFFF',
-    shadow: isDark ? '#000000' : '#1F2937',
-    disabled: isDark ? '#252525' : '#F3F4F6',
-    disabledText: isDark ? '#555555' : '#9CA3AF',
-  }), [isDark]);
+  const { theme, colors, isDark } = useTheme();
+  const { t } = useLanguage();
 
   const [formState, setFormState] = useState({
     image: '',
@@ -74,54 +48,28 @@ export default function EditProfile({ navigation }) {
     fetchUserData();
   }, []);
 
-  // --- FIREBASE: Cache-First Strategy ---
+  // --- Cache-First Strategy ---
   const fetchUserData = async () => {
     try {
       const session = await getUserSession();
       if (!session?.phone) return;
 
       const uniquePhone = session.phone;
-      const db = getFirestore();
-      const userDocRef = doc(db, 'UsersData', uniquePhone);
-
-      let userData = null;
-
-      // 1. Attempt Cache
-      try {
-        const cacheSnap = await getDocFromCache(userDocRef);
-        if (cacheSnap.exists()) {
-          userData = cacheSnap.data();
-        } else {
-          throw new Error('Cache miss');
-        }
-      } catch (e) {
-        // 2. Fallback to Server
-        try {
-          const serverSnap = await getDocFromServer(userDocRef);
-          if (serverSnap.exists()) {
-            userData = serverSnap.data();
-          }
-        } catch (serverError) {
-          console.warn('Server fetch failed, trying default get', serverError);
-          // 3. Final Fallback (Default SDK behavior)
-          const finalSnap = await getDoc(userDocRef);
-          if (finalSnap.exists()) userData = finalSnap.data();
-        }
-      }
+      const userData = await getProfile(uniquePhone);
 
       if (userData) {
         setFormState({
-          name: userData.Name || '',
-          phone: userData.Phone || uniquePhone,
-          address: userData.Address || '',
-          image: userData.Image || '',
+          name: userData.name || '',
+          phone: userData.phone || uniquePhone,
+          address: userData.address || '',
+          image: userData.image_url || '',
         });
       } else {
         setFormState(prev => ({ ...prev, phone: uniquePhone }));
       }
     } catch (error) {
       console.error('Error fetching user data:', error);
-      showAlert('Error', 'Failed to load profile data.', 'error');
+      showAlert(t('Error'), t('Failed to load profile data.'), 'error');
     } finally {
       setInitialLoading(false);
     }
@@ -132,27 +80,22 @@ export default function EditProfile({ navigation }) {
       const session = await getUserSession();
       setImageLoading(true);
 
-      // Upload logic preserved
-      const result = await uploadImageToSupabase(session.phone, session.role);
+      const result = await uploadImageToSupabase(session.phone, 'profile_images');
 
-      // Check if user cancelled or no result returned
       if (!result || result.didCancel) {
         return;
       }
 
       if (result[0]?.publicUrl) {
-        // Optimistic Update
-        setFormState(prev => ({ ...prev, image: result[0].publicUrl }));
-
-        const db = getFirestore();
-        const userDocRef = doc(db, 'UsersData', session.phone);
-        await updateDoc(userDocRef, { Image: result[0].publicUrl });
+        const publicUrl = result[0].publicUrl;
+        setFormState(prev => ({ ...prev, image: publicUrl }));
+        await updateProfile(session.phone, { image_url: publicUrl });
       } else {
         throw new Error('Upload failed');
       }
     } catch (error) {
       console.error('Image Upload Error:', error);
-      showAlert('Upload Failed', 'Could not upload image. Please check your connection.', 'error');
+      showAlert(t('Upload Failed'), t('Could not upload image. Please check your connection.'), 'error');
     } finally {
       setImageLoading(false);
     }
@@ -160,27 +103,23 @@ export default function EditProfile({ navigation }) {
 
   const handleProfileUpdate = async () => {
     if (!formState.name.trim() || !formState.address.trim()) {
-      showAlert('Validation', 'Name and Address cannot be empty.', 'warning');
+      showAlert(t('Validation'), t('Name and Address cannot be empty.'), 'warning');
       return;
     }
 
     try {
       setUpdateLoading(true);
       const session = await getUserSession();
-      const db = getFirestore();
-      const userDocRef = doc(db, 'UsersData', session.phone);
-
-      await updateDoc(userDocRef, {
-        Name: formState.name,
-        Address: formState.address,
-        profilePicture: true,
-
+      
+      await updateProfile(session.phone, {
+        name: formState.name,
+        address: formState.address
       });
 
-      showAlert('Success', 'Profile updated successfully!', 'success');
+      showAlert(t('Success'), t('Profile updated successfully!'), 'success');
     } catch (error) {
       console.error('Update Error:', error);
-      showAlert('Error', 'Could not update profile. Please try again.', 'error');
+      showAlert(t('Error'), t('Could not update profile. Please try again.'), 'error');
     } finally {
       setUpdateLoading(false);
     }
@@ -366,10 +305,10 @@ export default function EditProfile({ navigation }) {
             </Text>
 
             <TouchableOpacity
-              style={[styles.modalButton, { backgroundColor: colors.disabled }]}
+              style={[styles.modalButton, { backgroundColor: colors.border }]}
               onPress={closeModal}
             >
-              <Text style={[styles.modalButtonText, { color: colors.text }]}>Close</Text>
+              <Text style={[styles.modalButtonText, { color: colors.text }]}>{t('Close')}</Text>
             </TouchableOpacity>
           </View>
         </View>
